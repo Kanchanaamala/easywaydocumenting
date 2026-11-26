@@ -1,0 +1,222 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import Logo from './Logo';
+import { Phone, Mail, Send, ExternalLink, Heart } from 'lucide-react';
+
+const InstagramIcon: React.FC<{ className?: string }> = ({ className = "w-5 h-5" }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <rect width="20" height="20" x="2" y="2" rx="5" ry="5"/>
+    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/>
+    <line x1="17.5" x2="17.51" y1="6.5" y2="6.5"/>
+  </svg>
+);
+
+export const Footer: React.FC = () => {
+  return (
+    <footer className="bg-[#17283C] text-white pt-16 pb-12 border-t border-white/10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10 pb-12 border-b border-white/10">
+          
+          {/* Column 1: Brand Info (2 cols on lg) */}
+          <div className="lg:col-span-2 space-y-4">
+            <Logo variant="light" size="lg" />
+            <p className="text-gray-300 text-sm leading-relaxed max-w-sm pt-2">
+              Your one-stop documentation and creative design partner, providing academic documentation, research paper formatting, graphic design, UI/UX design and digital document support services.
+            </p>
+            <div className="pt-2">
+              <span className="inline-block bg-[#20B6A3]/20 border border-[#20B6A3]/30 text-[#20B6A3] text-xs font-semibold px-3 py-1.5 rounded-full">
+                Your Ideas. Our Expertise. Perfectly Presented.
+              </span>
+            </div>
+
+            {/* Social & Messaging Icons */}
+            <div className="flex items-center gap-3 pt-2">
+              <a
+                href="https://wa.me/919884215538"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Chat on WhatsApp"
+                className="w-10 h-10 rounded-xl bg-white/5 hover:bg-[#20B6A3] border border-white/10 flex items-center justify-center transition-all duration-200 text-gray-300 hover:text-white"
+              >
+                <Phone className="w-5 h-5" />
+              </a>
+              <a
+                href="https://www.instagram.com/easy_way_documenting/"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Follow on Instagram"
+                className="w-10 h-10 rounded-xl bg-white/5 hover:bg-[#E1306C] border border-white/10 flex items-center justify-center transition-all duration-200 text-gray-300 hover:text-white"
+              >
+                <InstagramIcon className="w-5 h-5" />
+              </a>
+              <a
+                href="https://t.me/EasyWayDocumenting"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Join Telegram Channel"
+                className="w-10 h-10 rounded-xl bg-white/5 hover:bg-[#0088cc] border border-white/10 flex items-center justify-center transition-all duration-200 text-gray-300 hover:text-white"
+              >
+                <Send className="w-5 h-5" />
+              </a>
+              <a
+                href="mailto:easywaydocumenting@gmail.com"
+                title="Email Us"
+                className="w-10 h-10 rounded-xl bg-white/5 hover:bg-[#F2A65A] border border-white/10 flex items-center justify-center transition-all duration-200 text-gray-300 hover:text-white"
+              >
+                <Mail className="w-5 h-5" />
+              </a>
+            </div>
+          </div>
+
+          {/* Column 2: Quick Links */}
+          <div className="space-y-4">
+            <h4 className="text-base font-semibold font-['Poppins',sans-serif] text-white tracking-wide">
+              Quick Links
+            </h4>
+            <ul className="space-y-2.5 text-sm">
+              <li>
+                <Link to="/" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
+                  Home
+                </Link>
+              </li>
+              <li>
+                <Link to="/about" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
+                  About Us
+                </Link>
+              </li>
+              <li>
+                <Link to="/services" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
+                  Our Services (All 68)
+                </Link>
+              </li>
+              <li>
+                <Link to="/how-it-works" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
+                  How It Works
+                </Link>
+              </li>
+              <li>
+                <Link to="/submit" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
+                  Submit Project
+                </Link>
+              </li>
+              <li>
+                <Link to="/feedback" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
+                  Client Feedback
+                </Link>
+              </li>
+              <li>
+                <Link to="/contact" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
+                  Contact Us
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          {/* Column 3: Service Categories */}
+          <div className="space-y-4">
+            <h4 className="text-base font-semibold font-['Poppins',sans-serif] text-white tracking-wide">
+              Service Pillars
+            </h4>
+            <ul className="space-y-2.5 text-sm">
+              <li>
+                <Link to="/services?cat=academic" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
+                  Academic &amp; Research
+                </Link>
+              </li>
+              <li>
+                <Link to="/services?cat=graphic" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
+                  Creative Graphic Design
+                </Link>
+              </li>
+              <li>
+                <Link to="/services?cat=uiux" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
+                  UI/UX &amp; Digital Design
+                </Link>
+              </li>
+              <li>
+                <Link to="/services?cat=support" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
+                  Digital Document Support
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          {/* Column 4: Direct Contacts */}
+          <div className="space-y-4">
+            <h4 className="text-base font-semibold font-['Poppins',sans-serif] text-white tracking-wide">
+              Connect With Us
+            </h4>
+            <ul className="space-y-3 text-sm">
+              <li>
+                <a
+                  href="tel:+919884215538"
+                  className="flex items-center gap-2.5 text-gray-300 hover:text-[#20B6A3] transition-colors group"
+                >
+                  <Phone className="w-4 h-4 text-[#20B6A3] shrink-0" />
+                  <span>98842 15538</span>
+                </a>
+              </li>
+              <li>
+                <a
+                  href="https://wa.me/919884215538"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2.5 text-gray-300 hover:text-[#20B6A3] transition-colors"
+                >
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                  <span>WhatsApp: 98842 15538</span>
+                </a>
+              </li>
+              <li>
+                <a
+                  href="mailto:easywaydocumenting@gmail.com"
+                  className="flex items-start gap-2.5 text-gray-300 hover:text-[#20B6A3] transition-colors"
+                >
+                  <Mail className="w-4 h-4 text-[#20B6A3] shrink-0 mt-0.5" />
+                  <span className="break-all text-xs">easywaydocumenting@gmail.com</span>
+                </a>
+              </li>
+              <li>
+                <a
+                  href="https://www.instagram.com/easy_way_documenting/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2.5 text-gray-300 hover:text-[#20B6A3] transition-colors text-xs"
+                >
+                  <InstagramIcon className="w-4 h-4 text-[#E1306C] shrink-0" />
+                  <span>@easy_way_documenting</span>
+                  <ExternalLink className="w-3 h-3 text-gray-400" />
+                </a>
+              </li>
+              <li>
+                <a
+                  href="https://t.me/EasyWayDocumenting"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2.5 text-gray-300 hover:text-[#20B6A3] transition-colors text-xs"
+                >
+                  <Send className="w-4 h-4 text-[#0088cc] shrink-0" />
+                  <span>@EasyWayDocumenting</span>
+                  <ExternalLink className="w-3 h-3 text-gray-400" />
+                </a>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        {/* Bottom bar */}
+        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-400">
+          <p>© 2026 Easy Way Documenting. All Rights Reserved.</p>
+          <div className="flex items-center gap-6">
+            <Link to="/about" className="hover:text-gray-200 transition-colors">Privacy Policy</Link>
+            <Link to="/about" className="hover:text-gray-200 transition-colors">Terms of Service</Link>
+            <span className="flex items-center gap-1 text-gray-400">
+              Crafted with <Heart className="w-3.5 h-3.5 text-[#F2A65A] fill-current" /> for researchers &amp; creators
+            </span>
+          </div>
+        </div>
+      </div>
+    </footer>
+  );
+};
+export default Footer;
