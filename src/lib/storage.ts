@@ -344,7 +344,11 @@ export const getPublicApprovedFeedback = async (): Promise<CustomerFeedback[]> =
     .order('created_at', { ascending: false });
 
   if (error) {
-    console.error('Failed to load approved feedback:', error);
+    if (error.code === 'PGRST205') {
+      console.warn('Supabase tables not created yet — run supabase_setup.sql in Supabase SQL Editor.');
+    } else {
+      console.error('Failed to load approved feedback:', error.message);
+    }
     return [];
   }
 
