@@ -22,29 +22,38 @@ function ScrollToTop() {
   return null;
 }
 
+function AppLayout() {
+  const { pathname } = useLocation();
+  const isAdminRoute = pathname.startsWith('/admin');
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F7F5F0] text-[#263445] font-['Inter',sans-serif] selection:bg-[#20B6A3]/20 selection:text-[#17283C]">
+      {!isAdminRoute && <NavBar />}
+      <main className="flex-1">
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/about" element={<About />} />
+          <Route path="/services" element={<Services />} />
+          <Route path="/how-it-works" element={<HowItWorks />} />
+          <Route path="/submit" element={<Submit />} />
+          <Route path="/feedback" element={<Feedback />} />
+          <Route path="/contact" element={<Contact />} />
+          <Route path="/admin" element={<AdminDashboard />} />
+          <Route path="*" element={<Home />} />
+        </Routes>
+      </main>
+      {!isAdminRoute && <WhatsAppWidget />}
+      {!isAdminRoute && <Footer />}
+    </div>
+  );
+}
+
 export function App() {
   return (
     <Router>
       <ScrollToTop />
       <SEO />
-      <div className="min-h-screen flex flex-col bg-[#F7F5F0] text-[#263445] font-['Inter',sans-serif] selection:bg-[#20B6A3]/20 selection:text-[#17283C]">
-        <NavBar />
-        <main className="flex-1">
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/about" element={<About />} />
-            <Route path="/services" element={<Services />} />
-            <Route path="/how-it-works" element={<HowItWorks />} />
-            <Route path="/submit" element={<Submit />} />
-            <Route path="/feedback" element={<Feedback />} />
-            <Route path="/contact" element={<Contact />} />
-            <Route path="/admin" element={<AdminDashboard />} />
-            <Route path="*" element={<Home />} />
-          </Routes>
-        </main>
-        <WhatsAppWidget />
-        <Footer />
-      </div>
+      <AppLayout />
     </Router>
   );
 }

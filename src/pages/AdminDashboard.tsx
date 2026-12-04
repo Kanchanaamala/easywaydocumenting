@@ -826,7 +826,7 @@ export const AdminDashboard: React.FC = () => {
   // Checking active session
   if (authChecking) {
     return (
-      <div className="min-h-[70vh] flex items-center justify-center px-4 py-16">
+      <div className="min-h-screen bg-[#F7F5F0] flex items-center justify-center px-4 py-16">
         <div className="flex flex-col items-center gap-3 text-[#17283C]">
           <span className="w-8 h-8 border-4 border-[#20B6A3]/30 border-t-[#20B6A3] rounded-full animate-spin"></span>
           <span className="text-xs font-semibold text-[#5C6E82]">Verifying secure admin session...</span>
@@ -838,7 +838,7 @@ export const AdminDashboard: React.FC = () => {
   // If NOT logged in, show secure Supabase Auth login card
   if (!isAuthenticated) {
     return (
-      <div className="min-h-[70vh] flex items-center justify-center px-4 py-16">
+      <div className="min-h-screen bg-[#F7F5F0] flex items-center justify-center px-4 py-16">
         <div className="bg-white rounded-3xl p-8 sm:p-10 shadow-2xl border border-gray-100 max-w-md w-full space-y-6 text-center">
           <div className="flex justify-center mx-auto">
             <img
