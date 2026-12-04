@@ -238,3 +238,33 @@ CREATE POLICY "Allow admin delete enquiry-files"
   FOR DELETE
   TO authenticated
   USING (bucket_id = 'enquiry-files');
+
+
+-- 7. UPLOADED FILES METADATA TABLE (Linked to project_enquiries & enquiry-files bucket)
+CREATE TABLE IF NOT EXISTS public.uploaded_files (
+  id TEXT PRIMARY KEY,
+  enquiry_id TEXT NOT NULL REFERENCES public.project_enquiries(id) ON DELETE CASCADE,
+  file_name TEXT NOT NULL,
+  file_size BIGINT NOT NULL,
+  file_type TEXT NOT NULL,
+  file_category TEXT NOT NULL,
+  storage_path TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.uploaded_files ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow public insert uploaded_files" ON public.uploaded_files;
+CREATE POLICY "Allow public insert uploaded_files"
+  ON public.uploaded_files
+  FOR INSERT
+  TO anon, authenticated
+  WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow admin read delete uploaded_files" ON public.uploaded_files;
+CREATE POLICY "Allow admin read delete uploaded_files"
+  ON public.uploaded_files
+  FOR ALL
+  TO authenticated
+  USING (true)
+  WITH CHECK (true);

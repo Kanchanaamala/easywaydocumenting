@@ -8,7 +8,7 @@ import {
   updateFeedbackApproval,
   saveCustomerFeedback,
   deleteCustomerFeedback,
-  getFileDownloadUrl,
+  downloadEnquiryFile,
   getContactMessages,
   deleteContactMessage,
   mapRowToEnquiry,
@@ -178,36 +178,38 @@ export const AdminDashboard: React.FC = () => {
     setTimeout(() => setConfigToast(null), 5000);
   };
 
-  // Refresh lists from Supabase
+  // Refresh lists from Supabase independently so partial errors don't block other sections
   const reloadData = useCallback(async () => {
     setIsLoadingData(true);
     setDataError(null);
-    try {
-      const [enqRows, fbRows, msgRows, stats, cfg] = await Promise.all([
-        getStoredEnquiries(),
-        getStoredFeedback(),
-        getContactMessages(),
-        getVisitorAnalyticsSummary(),
-        fetchDynamicConfig(),
-      ]);
-      setEnquiries(enqRows);
-      setFeedbackList(fbRows);
-      setContactMessages(msgRows);
-      setVisitorStats(stats);
+    const results = await Promise.allSettled([
+      getStoredEnquiries(),
+      getStoredFeedback(),
+      getContactMessages(),
+      getVisitorAnalyticsSummary(),
+      fetchDynamicConfig(),
+    ]);
+
+    if (results[0].status === 'fulfilled') {
+      setEnquiries(results[0].value);
+    } else {
+      setDataError(
+        results[0].reason?.message ||
+          'Database tables are not created yet. Run supabase_setup.sql in Supabase SQL Editor.'
+      );
+    }
+    if (results[1].status === 'fulfilled') setFeedbackList(results[1].value);
+    if (results[2].status === 'fulfilled') setContactMessages(results[2].value);
+    if (results[3].status === 'fulfilled') setVisitorStats(results[3].value);
+    if (results[4].status === 'fulfilled') {
+      const cfg = results[4].value;
       setDynamicServices(cfg.services);
       setFormattingStyles(cfg.formattingStyles);
       setOutputFormats(cfg.outputFormats);
       setCustomerTypes(cfg.customerTypes);
       setReferralSources(cfg.referralSources);
-    } catch (err: any) {
-      console.error('Failed loading admin data:', err);
-      setDataError(
-        err?.message ||
-          'Unable to load records from Supabase. Please verify supabase_setup.sql has been executed in Supabase SQL Editor.'
-      );
-    } finally {
-      setIsLoadingData(false);
     }
+    setIsLoadingData(false);
   }, []);
 
   // Check active Supabase Auth session on mount
@@ -426,29 +428,19 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  // Securely download uploaded customer file via Supabase Signed URL
+  // Securely download uploaded customer file via authenticated Supabase Blob download
   const handleDownloadFile = async (file: UploadedFileRecord) => {
     if (!file.storagePath) {
       alert(`File "${file.fileName}" has no cloud storage path.`);
       return;
     }
     setDownloadingFileId(file.id);
-    const { url, error } = await getFileDownloadUrl(file.storagePath, file.fileName);
+    const { ok, error } = await downloadEnquiryFile(file.storagePath, file.fileName);
     setDownloadingFileId(null);
 
-    if (error || !url) {
+    if (!ok) {
       alert(`Could not download "${file.fileName}": ${error || 'Access denied'}`);
-      return;
     }
-
-    const link = document.createElement('a');
-    link.href = url;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.download = file.fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
   };
 
   // Feedback Approval Toggle
@@ -740,7 +732,7 @@ export const AdminDashboard: React.FC = () => {
       academic: 'Academic & Research Documentation',
       graphic: 'Graphic Design Services',
       uiux: 'UI/UX & Digital Design Services',
-      support: 'Digital & Academic Support',
+      support: 'Digital & Document Support Services',
     };
     const featuresArr = newServiceFeatures
       .split(',')
@@ -1233,7 +1225,7 @@ export const AdminDashboard: React.FC = () => {
                     </select>
                   </div>
 
-                  {/* Customer Type Dropdown */}
+                  {/* Customer Type Dropdown (Dynamic) */}
                   <div className="flex items-center gap-1.5">
                     <span className="text-[11px] font-semibold text-[#5C6E82] hidden sm:inline">Client:</span>
                     <select
@@ -1242,12 +1234,11 @@ export const AdminDashboard: React.FC = () => {
                       className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold bg-white text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3] shadow-sm cursor-pointer"
                     >
                       <option value="All">All Client Types</option>
-                      <option value="Student">Student</option>
-                      <option value="Research Scholar">Research Scholar</option>
-                      <option value="Faculty">Faculty</option>
-                      <option value="Institution">Institution</option>
-                      <option value="Business">Business</option>
-                      <option value="Individual">Individual</option>
+                      {customerTypes.map((ct) => (
+                        <option key={ct} value={ct}>
+                          {ct}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -1862,11 +1853,17 @@ export const AdminDashboard: React.FC = () => {
                       </label>
                       <input
                         type="text"
+                        list="admin-dynamic-services-list"
                         placeholder="e.g. IEEE Conference Paper Formatting"
                         value={fbServiceUsed}
                         onChange={(e) => setFbServiceUsed(e.target.value)}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#20B6A3] bg-[#F7F5F0]/50"
                       />
+                      <datalist id="admin-dynamic-services-list">
+                        {dynamicServices.map((s) => (
+                          <option key={s.id} value={s.name} />
+                        ))}
+                      </datalist>
                     </div>
                   </div>
 
@@ -2579,7 +2576,7 @@ export const AdminDashboard: React.FC = () => {
                         <option value="academic">Academic &amp; Research Documentation</option>
                         <option value="graphic">Graphic Design Services</option>
                         <option value="uiux">UI/UX &amp; Digital Design Services</option>
-                        <option value="support">Digital &amp; Academic Support</option>
+                        <option value="support">Digital &amp; Document Support Services</option>
                       </select>
                     </div>
                   </div>

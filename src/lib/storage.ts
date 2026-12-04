@@ -247,6 +247,25 @@ export const saveProjectEnquiry = async (
       };
     }
 
+    // 3. Also record each uploaded file in the dedicated `uploaded_files` table
+    if (uploadedFileRecords.length > 0) {
+      const { error: filesTableError } = await supabase.from('uploaded_files').insert(
+        uploadedFileRecords.map((f) => ({
+          id: f.id,
+          enquiry_id: generatedId,
+          file_name: f.fileName,
+          file_size: f.fileSize,
+          file_type: f.fileType,
+          file_category: f.fileCategory,
+          storage_path: f.storagePath || '',
+          created_at: submissionDate,
+        }))
+      );
+      if (filesTableError) {
+        console.warn('uploaded_files table insert warning:', filesTableError.message);
+      }
+    }
+
     return { success: true, enquiryId: generatedId };
   } catch (error: any) {
     console.error('Error saving project enquiry:', error);
@@ -305,8 +324,53 @@ export const deleteProjectEnquiry = async (
 };
 
 /**
- * Generate a temporary secure download URL for a private file in Supabase Storage (Admin only)
+ * Securely download a private file directly via Supabase authenticated Blob download
+ * (with temporary Signed URL fallback) so browsers save the exact file without popup blocks.
  */
+export const downloadEnquiryFile = async (
+  storagePath: string,
+  fileName: string
+): Promise<{ ok: boolean; error?: string }> => {
+  if (!isSupabaseConfigured || !storagePath) {
+    return { ok: false, error: 'File storage path not available.' };
+  }
+
+  try {
+    const { data: blob, error } = await supabase.storage
+      .from(ENQUIRY_FILES_BUCKET)
+      .download(storagePath);
+
+    if (!error && blob) {
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+      return { ok: true };
+    }
+
+    // Fallback to temporary signed URL
+    const { data: signedData, error: signedError } = await supabase.storage
+      .from(ENQUIRY_FILES_BUCKET)
+      .createSignedUrl(storagePath, 300, { download: fileName || true });
+
+    if (signedError || !signedData?.signedUrl) {
+      return {
+        ok: false,
+        error: signedError?.message || error?.message || 'Unable to download file.',
+      };
+    }
+
+    window.open(signedData.signedUrl, '_blank', 'noopener,noreferrer');
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Download failed.' };
+  }
+};
+
 export const getFileDownloadUrl = async (
   storagePath: string,
   fileName?: string
