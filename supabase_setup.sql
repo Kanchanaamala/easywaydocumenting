@@ -64,18 +64,23 @@ CREATE POLICY "Allow admin delete project_enquiries"
   TO authenticated
   USING (true);
 
--- Enable Realtime updates so new customer submissions appear live in the Admin Panel
+-- Enable Realtime updates so new customer submissions & admin edits sync live
 DO $$
+DECLARE
+  tbl TEXT;
 BEGIN
-  IF NOT EXISTS (
-    SELECT 1
-    FROM pg_publication_tables
-    WHERE pubname = 'supabase_realtime'
-      AND schemaname = 'public'
-      AND tablename = 'project_enquiries'
-  ) THEN
-    ALTER PUBLICATION supabase_realtime ADD TABLE public.project_enquiries;
-  END IF;
+  FOREACH tbl IN ARRAY ARRAY['project_enquiries', 'customer_feedback', 'contact_messages', 'dynamic_config']
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = tbl
+    ) THEN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', tbl);
+    END IF;
+  END LOOP;
 END $$;
 
 

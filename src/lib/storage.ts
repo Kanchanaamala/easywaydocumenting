@@ -77,6 +77,11 @@ export interface ContactMessageInput {
   message: string;
 }
 
+export interface ContactMessageRecord extends ContactMessageInput {
+  id: string;
+  createdAt: string;
+}
+
 const ENQUIRY_FILES_BUCKET = 'enquiry-files';
 
 export const mapRowToEnquiry = (row: any): ProjectEnquiry => ({
@@ -256,8 +261,10 @@ export const updateEnquiryStatus = async (
   id: string,
   newStatus: EnquiryStatus,
   adminNotes?: string
-): Promise<boolean> => {
-  if (!isSupabaseConfigured) return false;
+): Promise<{ ok: boolean; error?: string }> => {
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: 'Supabase is not configured.' };
+  }
 
   const updatePayload: Record<string, any> = { status: newStatus };
   if (adminNotes !== undefined) {
@@ -271,9 +278,30 @@ export const updateEnquiryStatus = async (
 
   if (error) {
     console.error('Failed to update enquiry status:', error);
-    return false;
+    return { ok: false, error: error.message };
   }
-  return true;
+  return { ok: true };
+};
+
+export const deleteProjectEnquiry = async (
+  id: string,
+  files: UploadedFileRecord[] = []
+): Promise<{ ok: boolean; error?: string }> => {
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: 'Supabase is not configured.' };
+  }
+
+  const paths = files.map((f) => f.storagePath).filter((p): p is string => Boolean(p));
+  if (paths.length > 0) {
+    await supabase.storage.from(ENQUIRY_FILES_BUCKET).remove(paths);
+  }
+
+  const { error } = await supabase.from('project_enquiries').delete().eq('id', id);
+  if (error) {
+    console.error('Failed to delete enquiry:', error);
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
 };
 
 /**
@@ -321,6 +349,50 @@ export const getPublicApprovedFeedback = async (): Promise<CustomerFeedback[]> =
   }
 
   return (data || []).map(mapRowToFeedback);
+};
+
+/**
+ * Subscribe to live Approved testimonials updates via Supabase Realtime and window focus
+ */
+export const subscribeApprovedFeedback = (
+  onUpdate: (items: CustomerFeedback[]) => void
+): (() => void) => {
+  let active = true;
+  const refresh = () => {
+    getPublicApprovedFeedback().then((items) => {
+      if (active) onUpdate(items);
+    });
+  };
+
+  refresh();
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', refresh);
+  }
+
+  let channel: ReturnType<typeof supabase.channel> | null = null;
+  if (isSupabaseConfigured) {
+    channel = supabase
+      .channel(`approved-feedback-${Math.random().toString(36).slice(2, 8)}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'customer_feedback' },
+        () => {
+          refresh();
+        }
+      )
+      .subscribe();
+  }
+
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', refresh);
+    }
+    if (channel) {
+      supabase.removeChannel(channel);
+    }
+  };
 };
 
 /**
@@ -454,4 +526,39 @@ export const saveContactMessage = async (
     return { success: false, error: error.message };
   }
   return { success: true };
+};
+
+export const getContactMessages = async (): Promise<ContactMessageRecord[]> => {
+  if (!isSupabaseConfigured) return [];
+
+  const { data, error } = await supabase
+    .from('contact_messages')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    console.error('Failed to load contact messages:', error);
+    return [];
+  }
+
+  return (data || []).map((row: any) => ({
+    id: row.id,
+    name: row.name || '',
+    email: row.email || '',
+    phone: row.phone || undefined,
+    serviceOfInterest: row.service_of_interest || 'General Enquiry',
+    message: row.message || '',
+    createdAt: row.created_at || new Date().toISOString(),
+  }));
+};
+
+export const deleteContactMessage = async (id: string): Promise<boolean> => {
+  if (!isSupabaseConfigured) return false;
+
+  const { error } = await supabase.from('contact_messages').delete().eq('id', id);
+  if (error) {
+    console.error('Failed to delete contact message:', error);
+    return false;
+  }
+  return true;
 };

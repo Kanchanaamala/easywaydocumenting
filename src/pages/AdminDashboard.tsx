@@ -4,15 +4,19 @@ import {
   getStoredEnquiries,
   getStoredFeedback,
   updateEnquiryStatus,
+  deleteProjectEnquiry,
   updateFeedbackApproval,
   saveCustomerFeedback,
   deleteCustomerFeedback,
   getFileDownloadUrl,
+  getContactMessages,
+  deleteContactMessage,
   mapRowToEnquiry,
   type ProjectEnquiry,
   type CustomerFeedback,
   type EnquiryStatus,
   type UploadedFileRecord,
+  type ContactMessageRecord,
 } from '../lib/storage';
 import {
   getVisitorAnalyticsSummary,
@@ -23,6 +27,7 @@ import {
   fetchDynamicConfig,
   getDefaultConfigBundle,
   addDynamicService,
+  updateDynamicService,
   deleteDynamicService,
   addDynamicFormattingStyle,
   deleteDynamicFormattingStyle,
@@ -80,6 +85,7 @@ import {
   Tag,
   Settings,
   MessageCircle,
+  Pencil,
 } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
@@ -97,8 +103,11 @@ export const AdminDashboard: React.FC = () => {
   const [dataError, setDataError] = useState<string | null>(null);
   const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
 
-  // Active Tab: enquiries | analytics | feedback | config
-  const [activeTab, setActiveTab] = useState<'enquiries' | 'analytics' | 'feedback' | 'config'>('enquiries');
+  // Active Tab: enquiries | analytics | feedback | messages | config
+  const [activeTab, setActiveTab] = useState<'enquiries' | 'analytics' | 'feedback' | 'messages' | 'config'>('enquiries');
+
+  // Contact Messages State
+  const [contactMessages, setContactMessages] = useState<ContactMessageRecord[]>([]);
 
   // Enquiries State
   const [enquiries, setEnquiries] = useState<ProjectEnquiry[]>([]);
@@ -150,7 +159,8 @@ export const AdminDashboard: React.FC = () => {
   const [newCustomerTypeInput, setNewCustomerTypeInput] = useState('');
   const [newReferralInput, setNewReferralInput] = useState('');
 
-  // New Service Form State
+  // New / Edit Service Form State
+  const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
   const [newServiceName, setNewServiceName] = useState('');
   const [newServiceCategory, setNewServiceCategory] = useState<'academic' | 'graphic' | 'uiux' | 'support'>('academic');
   const [newServiceDesc, setNewServiceDesc] = useState('');
@@ -161,11 +171,11 @@ export const AdminDashboard: React.FC = () => {
   const [serviceCategoryTab, setServiceCategoryTab] = useState<string>('all');
 
   // Config Action Toast Alert
-  const [configToast, setConfigToast] = useState<{ message: string; type: 'success' | 'info' } | null>(null);
+  const [configToast, setConfigToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
 
-  const showToast = (message: string, type: 'success' | 'info' = 'success') => {
+  const showToast = (message: string, type: 'success' | 'info' | 'error' = 'success') => {
     setConfigToast({ message, type });
-    setTimeout(() => setConfigToast(null), 3500);
+    setTimeout(() => setConfigToast(null), 5000);
   };
 
   // Refresh lists from Supabase
@@ -173,14 +183,16 @@ export const AdminDashboard: React.FC = () => {
     setIsLoadingData(true);
     setDataError(null);
     try {
-      const [enqRows, fbRows, stats, cfg] = await Promise.all([
+      const [enqRows, fbRows, msgRows, stats, cfg] = await Promise.all([
         getStoredEnquiries(),
         getStoredFeedback(),
+        getContactMessages(),
         getVisitorAnalyticsSummary(),
         fetchDynamicConfig(),
       ]);
       setEnquiries(enqRows);
       setFeedbackList(fbRows);
+      setContactMessages(msgRows);
       setVisitorStats(stats);
       setDynamicServices(cfg.services);
       setFormattingStyles(cfg.formattingStyles);
@@ -249,6 +261,30 @@ export const AdminDashboard: React.FC = () => {
         (payload) => {
           const updated = mapRowToEnquiry(payload.new);
           setEnquiries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'project_enquiries' },
+        (payload) => {
+          const removedId = (payload.old as any)?.id;
+          if (removedId) {
+            setEnquiries((prev) => prev.filter((e) => e.id !== removedId));
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'contact_messages' },
+        () => {
+          getContactMessages().then(setContactMessages);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'customer_feedback' },
+        () => {
+          getStoredFeedback().then(setFeedbackList);
         }
       )
       .subscribe();
@@ -326,22 +362,24 @@ export const AdminDashboard: React.FC = () => {
 
   // Update Status in Table directly
   const handleStatusChange = async (enquiryId: string, newStatus: EnquiryStatus) => {
-    const success = await updateEnquiryStatus(enquiryId, newStatus);
-    if (success) {
+    const res = await updateEnquiryStatus(enquiryId, newStatus);
+    if (res.ok) {
       setEnquiries((prev) =>
         prev.map((e) => (e.id === enquiryId ? { ...e, status: newStatus } : e))
       );
       if (selectedEnquiry && selectedEnquiry.id === enquiryId) {
         setSelectedEnquiry({ ...selectedEnquiry, status: newStatus });
       }
+    } else {
+      setDataError(res.error || 'Failed to update enquiry status.');
     }
   };
 
   // Save Status & Notes from inside Details Modal
   const handleSaveModalUpdates = async () => {
     if (!selectedEnquiry) return;
-    const success = await updateEnquiryStatus(selectedEnquiry.id, modalStatus, modalAdminNotes);
-    if (success) {
+    const res = await updateEnquiryStatus(selectedEnquiry.id, modalStatus, modalAdminNotes);
+    if (res.ok) {
       setEnquiries((prev) =>
         prev.map((e) =>
           e.id === selectedEnquiry.id
@@ -356,6 +394,35 @@ export const AdminDashboard: React.FC = () => {
       });
       setModalSaveSuccess(true);
       setTimeout(() => setModalSaveSuccess(false), 2500);
+    } else {
+      alert(res.error || 'Failed to save changes.');
+    }
+  };
+
+  // Delete an Enquiry + its uploaded files
+  const handleDeleteEnquiry = async (enquiry: ProjectEnquiry) => {
+    if (
+      !window.confirm(
+        `Permanently delete enquiry ${enquiry.id} ("${enquiry.projectTitle}") and its attached files?`
+      )
+    ) {
+      return;
+    }
+    const res = await deleteProjectEnquiry(enquiry.id, enquiry.files);
+    if (res.ok) {
+      setEnquiries((prev) => prev.filter((e) => e.id !== enquiry.id));
+      setSelectedEnquiry(null);
+    } else {
+      alert(res.error || 'Failed to delete enquiry.');
+    }
+  };
+
+  // Delete Contact Message
+  const handleDeleteContactMessage = async (id: string, senderName: string) => {
+    if (!window.confirm(`Delete contact message from "${senderName}"?`)) return;
+    const ok = await deleteContactMessage(id);
+    if (ok) {
+      setContactMessages((prev) => prev.filter((m) => m.id !== id));
     }
   };
 
@@ -642,7 +709,28 @@ export const AdminDashboard: React.FC = () => {
   }, [enquiries]);
 
   // --- DYNAMIC SERVICES & FORM DROPDOWNS HANDLERS ---
-  const handleCreateService = async (e: React.FormEvent) => {
+  const resetServiceForm = () => {
+    setEditingServiceId(null);
+    setNewServiceName('');
+    setNewServiceCategory('academic');
+    setNewServiceDesc('');
+    setNewServiceFeatures('');
+    setNewServiceTurnaround('24–48 hours');
+    setNewServicePopular(false);
+  };
+
+  const handleStartEditService = (service: ServiceItem) => {
+    setEditingServiceId(service.id);
+    setNewServiceName(service.name);
+    setNewServiceCategory(service.categoryId);
+    setNewServiceDesc(service.description);
+    setNewServiceFeatures((service.features || []).join(', '));
+    setNewServiceTurnaround(service.turnaround || '24–48 hours');
+    setNewServicePopular(Boolean(service.popular));
+    window.scrollTo({ top: 350, behavior: 'smooth' });
+  };
+
+  const handleCreateOrUpdateService = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newServiceName.trim()) {
       showToast('Please provide a service title.', 'info');
@@ -659,8 +747,8 @@ export const AdminDashboard: React.FC = () => {
       .map((f) => f.trim())
       .filter(Boolean);
 
-    const newService: ServiceItem = {
-      id: `service-custom-${Date.now()}`,
+    const payload: ServiceItem = {
+      id: editingServiceId || `service-custom-${Date.now()}`,
       name: newServiceName.trim(),
       categoryId: newServiceCategory,
       category: catMap[newServiceCategory],
@@ -675,16 +763,32 @@ export const AdminDashboard: React.FC = () => {
       popular: newServicePopular,
     };
 
-    const { success, updated } = await addDynamicService(dynamicServices, newService);
-    if (success) {
-      setDynamicServices(updated);
-      setNewServiceName('');
-      setNewServiceDesc('');
-      setNewServiceFeatures('');
-      setNewServicePopular(false);
-      showToast(`Service "${newService.name}" published to live website and form!`);
+    const res = editingServiceId
+      ? await updateDynamicService(dynamicServices, payload)
+      : await addDynamicService(dynamicServices, payload);
+
+    if (res.success) {
+      setDynamicServices(res.data);
+      const actionVerb = editingServiceId ? 'updated' : 'published';
+      resetServiceForm();
+      showToast(`Service "${payload.name}" ${actionVerb} on live website and form!`);
     } else {
-      showToast('Failed to save service to Supabase.', 'info');
+      showToast(res.error || 'Failed to save service to Supabase.', 'error');
+    }
+  };
+
+  const handleToggleServicePopular = async (service: ServiceItem) => {
+    const updatedService = { ...service, popular: !service.popular };
+    const res = await updateDynamicService(dynamicServices, updatedService);
+    if (res.success) {
+      setDynamicServices(res.data);
+      showToast(
+        updatedService.popular
+          ? `"${service.name}" featured on Home & Services.`
+          : `Removed "${service.name}" from Featured list.`
+      );
+    } else {
+      showToast(res.error || 'Failed to update service.', 'error');
     }
   };
 
@@ -694,10 +798,13 @@ export const AdminDashboard: React.FC = () => {
         `Are you sure you want to delete "${serviceName}"? It will be immediately removed from the Services page and Project Submit form.`
       )
     ) {
-      const { success, updated } = await deleteDynamicService(dynamicServices, serviceId);
-      if (success) {
-        setDynamicServices(updated);
+      const res = await deleteDynamicService(dynamicServices, serviceId);
+      if (res.success) {
+        setDynamicServices(res.data);
+        if (editingServiceId === serviceId) resetServiceForm();
         showToast(`Deleted "${serviceName}" from catalog.`);
+      } else {
+        showToast(res.error || 'Failed to delete service.', 'error');
       }
     }
   };
@@ -707,21 +814,23 @@ export const AdminDashboard: React.FC = () => {
     e.preventDefault();
     if (!newStyleInput.trim()) return;
     const label = newStyleInput.trim();
-    const { success, updated } = await addDynamicFormattingStyle(formattingStyles, label);
-    if (success) {
-      setFormattingStyles(updated);
+    const res = await addDynamicFormattingStyle(formattingStyles, label);
+    if (res.success) {
+      setFormattingStyles(res.data);
       setNewStyleInput('');
       showToast(`Added formatting style "${label}"!`);
     } else {
-      showToast(`Style "${label}" already exists or could not be saved.`, 'info');
+      showToast(res.error || `Could not add style "${label}".`, 'error');
     }
   };
 
   const handleDeleteStyle = async (style: string) => {
-    const { success, updated } = await deleteDynamicFormattingStyle(formattingStyles, style);
-    if (success) {
-      setFormattingStyles(updated);
+    const res = await deleteDynamicFormattingStyle(formattingStyles, style);
+    if (res.success) {
+      setFormattingStyles(res.data);
       showToast(`Removed formatting style "${style}".`);
+    } else {
+      showToast(res.error || `Failed to remove "${style}".`, 'error');
     }
   };
 
@@ -730,21 +839,23 @@ export const AdminDashboard: React.FC = () => {
     e.preventDefault();
     if (!newFormatInput.trim()) return;
     const label = newFormatInput.trim();
-    const { success, updated } = await addDynamicOutputFormat(outputFormats, label);
-    if (success) {
-      setOutputFormats(updated);
+    const res = await addDynamicOutputFormat(outputFormats, label);
+    if (res.success) {
+      setOutputFormats(res.data);
       setNewFormatInput('');
       showToast(`Added output format "${label}"!`);
     } else {
-      showToast(`Output format already exists or could not be saved.`, 'info');
+      showToast(res.error || `Could not add output format.`, 'error');
     }
   };
 
   const handleDeleteOutputFormat = async (format: string) => {
-    const { success, updated } = await deleteDynamicOutputFormat(outputFormats, format);
-    if (success) {
-      setOutputFormats(updated);
+    const res = await deleteDynamicOutputFormat(outputFormats, format);
+    if (res.success) {
+      setOutputFormats(res.data);
       showToast(`Removed output format "${format}".`);
+    } else {
+      showToast(res.error || `Failed to remove "${format}".`, 'error');
     }
   };
 
@@ -753,21 +864,23 @@ export const AdminDashboard: React.FC = () => {
     e.preventDefault();
     if (!newCustomerTypeInput.trim()) return;
     const label = newCustomerTypeInput.trim();
-    const { success, updated } = await addDynamicCustomerType(customerTypes, label);
-    if (success) {
-      setCustomerTypes(updated);
+    const res = await addDynamicCustomerType(customerTypes, label);
+    if (res.success) {
+      setCustomerTypes(res.data);
       setNewCustomerTypeInput('');
       showToast(`Added customer type "${label}"!`);
     } else {
-      showToast(`Customer type already exists or could not be saved.`, 'info');
+      showToast(res.error || `Could not add customer type.`, 'error');
     }
   };
 
   const handleDeleteCustomerType = async (type: string) => {
-    const { success, updated } = await deleteDynamicCustomerType(customerTypes, type);
-    if (success) {
-      setCustomerTypes(updated);
+    const res = await deleteDynamicCustomerType(customerTypes, type);
+    if (res.success) {
+      setCustomerTypes(res.data);
       showToast(`Removed customer type "${type}".`);
+    } else {
+      showToast(res.error || `Failed to remove "${type}".`, 'error');
     }
   };
 
@@ -776,21 +889,23 @@ export const AdminDashboard: React.FC = () => {
     e.preventDefault();
     if (!newReferralInput.trim()) return;
     const label = newReferralInput.trim();
-    const { success, updated } = await addDynamicReferralSource(referralSources, label);
-    if (success) {
-      setReferralSources(updated);
+    const res = await addDynamicReferralSource(referralSources, label);
+    if (res.success) {
+      setReferralSources(res.data);
       setNewReferralInput('');
       showToast(`Added referral source "${label}"!`);
     } else {
-      showToast(`Referral source already exists or could not be saved.`, 'info');
+      showToast(res.error || `Could not add referral source.`, 'error');
     }
   };
 
   const handleDeleteReferralSource = async (source: string) => {
-    const { success, updated } = await deleteDynamicReferralSource(referralSources, source);
-    if (success) {
-      setReferralSources(updated);
+    const res = await deleteDynamicReferralSource(referralSources, source);
+    if (res.success) {
+      setReferralSources(res.data);
       showToast(`Removed referral source "${source}".`);
+    } else {
+      showToast(res.error || `Failed to remove "${source}".`, 'error');
     }
   };
 
@@ -801,10 +916,13 @@ export const AdminDashboard: React.FC = () => {
         'Are you sure you want to reset all dynamic services and dropdown items back to factory defaults?'
       )
     ) {
-      const ok = await resetDynamicConfigToDefaults();
-      if (ok) {
+      const res = await resetDynamicConfigToDefaults();
+      if (res.ok) {
         await reloadData();
+        resetServiceForm();
         showToast('All services and dropdown options reset to factory defaults.');
+      } else {
+        showToast(res.error || 'Failed to reset dynamic configuration.', 'error');
       }
     }
   };
@@ -1022,6 +1140,18 @@ export const AdminDashboard: React.FC = () => {
           >
             <Star className="w-4 h-4 text-[#F2A65A]" />
             <span>Testimonial Moderation ({feedbackList.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('messages')}
+            className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 ${
+              activeTab === 'messages'
+                ? 'bg-[#17283C] text-white shadow-md'
+                : 'bg-white text-[#5C6E82] hover:bg-gray-100'
+            }`}
+          >
+            <Mail className="w-4 h-4 text-[#20B6A3]" />
+            <span>Contact Messages ({contactMessages.length})</span>
           </button>
 
           <button
@@ -2005,7 +2135,89 @@ export const AdminDashboard: React.FC = () => {
         )}
 
         {/* ======================================================== */}
-        {/* TAB 4: DYNAMIC SERVICES & FORM DROPDOWNS MANAGEMENT      */}
+        {/* TAB 4: CONTACT US INBOX                                  */}
+        {/* ======================================================== */}
+        {activeTab === 'messages' && (
+          <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-gray-100 space-y-6">
+            <div>
+              <h2 className="text-lg font-bold font-['Poppins',sans-serif] text-[#17283C]">
+                Contact Us Inbox ({contactMessages.length})
+              </h2>
+              <p className="text-xs text-[#5C6E82]">
+                Direct questions and quick enquiries sent through the Contact Us page.
+              </p>
+            </div>
+
+            {contactMessages.length === 0 ? (
+              <div className="py-12 text-center text-gray-400 text-xs">
+                No contact messages received yet.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {contactMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className="bg-[#F7F5F0]/60 rounded-2xl p-5 border border-gray-200/80 space-y-3"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-sm text-[#17283C]">{msg.name}</span>
+                        <span className="text-xs text-gray-500 ml-2">({msg.email})</span>
+                        {msg.phone && (
+                          <span className="text-xs text-[#20B6A3] font-semibold ml-2">
+                            • {msg.phone}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-semibold bg-white border border-gray-200 px-2.5 py-1 rounded-md text-[#17283C]">
+                          {msg.serviceOfInterest}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteContactMessage(msg.id, msg.name)}
+                          className="text-gray-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50 transition-colors"
+                          title="Delete message"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="text-xs text-[#263445] leading-relaxed bg-white p-3.5 rounded-xl border border-gray-100">
+                      {msg.message}
+                    </p>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] text-gray-500">
+                      <span>Received: {new Date(msg.createdAt).toLocaleString()}</span>
+                      <div className="flex items-center gap-2">
+                        <a
+                          href={`mailto:${msg.email}?subject=${encodeURIComponent(`Re: Easy Way Documenting - ${msg.serviceOfInterest}`)}`}
+                          className="text-[#17283C] hover:text-[#20B6A3] font-semibold underline"
+                        >
+                          Reply via Email
+                        </a>
+                        {msg.phone && (
+                          <a
+                            href={`https://wa.me/${msg.phone.replace(/[^0-9]/g, '')}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-emerald-700 hover:underline font-semibold"
+                          >
+                            Chat on WhatsApp
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ======================================================== */}
+        {/* TAB 5: DYNAMIC SERVICES & FORM DROPDOWNS MANAGEMENT      */}
         {/* ======================================================== */}
         {activeTab === 'config' && (
           <div className="space-y-8">
@@ -2015,11 +2227,17 @@ export const AdminDashboard: React.FC = () => {
                 className={`p-4 rounded-2xl flex items-center justify-between shadow-sm animate-in fade-in slide-in-from-top-2 ${
                   configToast.type === 'success'
                     ? 'bg-emerald-50 border border-emerald-300 text-emerald-900'
+                    : configToast.type === 'error'
+                    ? 'bg-rose-50 border border-rose-300 text-rose-900'
                     : 'bg-blue-50 border border-blue-300 text-blue-900'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  {configToast.type === 'error' ? (
+                    <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  )}
                   <span className="text-xs sm:text-sm font-semibold">{configToast.message}</span>
                 </div>
                 <button
@@ -2300,25 +2518,36 @@ export const AdminDashboard: React.FC = () => {
                 Publish new service capabilities or remove outdated services. Any service added here will show up under <code>/services</code> and in the <strong>Step 1: Service Selection</strong> multi-select picker on <code>/submit</code>.
               </p>
 
-              {/* Add New Service Form Card */}
-              <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-gray-100 space-y-5">
+              {/* Add / Edit Service Form Card */}
+              <div className={`bg-white rounded-3xl p-6 sm:p-8 shadow-sm border space-y-5 ${editingServiceId ? 'border-[#20B6A3] ring-2 ring-[#20B6A3]/20' : 'border-gray-100'}`}>
                 <div className="border-b border-gray-100 pb-3 flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <div className="w-8 h-8 rounded-lg bg-[#20B6A3]/15 text-[#20B6A3] flex items-center justify-center font-bold">
-                      <Plus className="w-4 h-4" />
+                      {editingServiceId ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
                     </div>
                     <div>
                       <h4 className="font-bold text-sm text-[#17283C]">
-                        Add New Service to Live Catalog
+                        {editingServiceId ? 'Edit Service Details' : 'Add New Service to Live Catalog'}
                       </h4>
                       <p className="text-[11px] text-gray-500">
-                        Fill in service details to publish live on the website.
+                        {editingServiceId
+                          ? 'Modify the service below and save to update the live website immediately.'
+                          : 'Fill in service details to publish live on the website.'}
                       </p>
                     </div>
                   </div>
+                  {editingServiceId && (
+                    <button
+                      type="button"
+                      onClick={resetServiceForm}
+                      className="text-xs font-semibold text-gray-500 hover:text-gray-800 px-3 py-1.5 rounded-lg border border-gray-200"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
                 </div>
 
-                <form onSubmit={handleCreateService} className="space-y-4">
+                <form onSubmit={handleCreateOrUpdateService} className="space-y-4">
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     {/* Service Name */}
                     <div className="md:col-span-2">
@@ -2415,8 +2644,8 @@ export const AdminDashboard: React.FC = () => {
                       type="submit"
                       className="bg-[#20B6A3] hover:bg-[#1aa392] text-white text-xs sm:text-sm font-bold px-6 py-3 rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
                     >
-                      <Plus className="w-4 h-4" />
-                      <span>Publish Service to Live Catalog</span>
+                      {editingServiceId ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                      <span>{editingServiceId ? 'Save Service Changes' : 'Publish Service to Live Catalog'}</span>
                     </button>
                   </div>
                 </form>
@@ -2541,18 +2770,42 @@ export const AdminDashboard: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Footer with Delete Service button */}
-                      <div className="pt-3 border-t border-gray-100 flex items-center justify-between">
-                        <span className="text-[10px] font-mono text-gray-400">ID: {service.id}</span>
+                      {/* Footer with Feature Toggle, Edit & Delete Service buttons */}
+                      <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
                         <button
                           type="button"
-                          onClick={() => handleDeleteService(service.id, service.name)}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-rose-500 hover:text-rose-700 hover:bg-rose-50 px-2.5 py-1 rounded-lg transition-colors"
-                          title={`Delete service "${service.name}"`}
+                          onClick={() => handleToggleServicePopular(service)}
+                          className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-lg transition-colors ${
+                            service.popular
+                              ? 'bg-[#F2A65A]/15 text-[#d97c23] hover:bg-[#F2A65A]/25'
+                              : 'text-gray-400 hover:text-amber-600 hover:bg-amber-50'
+                          }`}
+                          title={service.popular ? 'Remove from Home Featured list' : 'Feature on Home page'}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Delete</span>
+                          <Star className={`w-3.5 h-3.5 ${service.popular ? 'fill-current' : ''}`} />
+                          <span>{service.popular ? 'Featured' : 'Feature'}</span>
                         </button>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditService(service)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#17283C] hover:text-[#20B6A3] hover:bg-gray-100 px-2.5 py-1 rounded-lg transition-colors"
+                            title={`Edit "${service.name}"`}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteService(service.id, service.name)}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-rose-500 hover:text-rose-700 hover:bg-rose-50 px-2.5 py-1 rounded-lg transition-colors"
+                            title={`Delete service "${service.name}"`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -2865,7 +3118,16 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             {/* Modal Bottom Actions */}
-            <div className="pt-2 border-t border-gray-100 flex items-center justify-end gap-3">
+            <div className="pt-2 border-t border-gray-100 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => handleDeleteEnquiry(selectedEnquiry)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Enquiry</span>
+              </button>
+
               <button
                 onClick={() => setSelectedEnquiry(null)}
                 className="px-5 py-2.5 border border-gray-300 rounded-xl text-xs font-semibold text-[#17283C] hover:bg-gray-50"

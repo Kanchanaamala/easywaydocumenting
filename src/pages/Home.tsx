@@ -16,22 +16,32 @@ import {
   Award,
   ChevronRight
 } from 'lucide-react';
-import { SERVICE_CATEGORIES, ALL_SERVICES } from '../data/servicesData';
-import { getPublicApprovedFeedback, type CustomerFeedback } from '../lib/storage';
+import { SERVICE_CATEGORIES, type ServiceItem } from '../data/servicesData';
+import { subscribeApprovedFeedback, type CustomerFeedback } from '../lib/storage';
+import { getDefaultConfigBundle, subscribeDynamicConfig } from '../lib/dynamicConfig';
 
 export const Home: React.FC = () => {
   const [testimonials, setTestimonials] = useState<CustomerFeedback[]>([]);
-  const popularServices = ALL_SERVICES.filter(s => s.popular).slice(0, 6);
+  const [servicesList, setServicesList] = useState<ServiceItem[]>(() => getDefaultConfigBundle().services);
 
   useEffect(() => {
-    let active = true;
-    getPublicApprovedFeedback().then((items) => {
-      if (active) setTestimonials(items.slice(0, 3));
+    const unsubFeedback = subscribeApprovedFeedback((items) => {
+      setTestimonials(items.slice(0, 3));
+    });
+    const unsubConfig = subscribeDynamicConfig((cfg) => {
+      setServicesList(cfg.services);
     });
     return () => {
-      active = false;
+      unsubFeedback();
+      unsubConfig();
     };
   }, []);
+
+  const popularServices = (
+    servicesList.filter((s) => s.popular).length > 0
+      ? servicesList.filter((s) => s.popular)
+      : servicesList
+  ).slice(0, 6);
 
   return (
     <div className="space-y-20 pb-16">
@@ -153,7 +163,7 @@ export const Home: React.FC = () => {
                         <span className="text-[10px] font-medium text-[#5C6E82]">Acceptance Ratio</span>
                       </div>
                       <div className="bg-white rounded-xl p-3 border border-gray-100 shadow-xs text-center hover:border-[#20B6A3]/30 transition-colors">
-                        <span className="block text-xl font-extrabold text-[#20B6A3] font-['Poppins',sans-serif]">68</span>
+                        <span className="block text-xl font-extrabold text-[#20B6A3] font-['Poppins',sans-serif]">{servicesList.length}</span>
                         <span className="text-[10px] font-medium text-[#5C6E82]">Specialized Services</span>
                       </div>
                     </div>
@@ -186,6 +196,7 @@ export const Home: React.FC = () => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           {SERVICE_CATEGORIES.map((cat) => {
+            const catCount = servicesList.filter((s) => s.categoryId === cat.id).length;
             const icons = {
               academic: <GraduationCap className="w-6 h-6 text-[#20B6A3]" />,
               graphic: <Palette className="w-6 h-6 text-[#F2A65A]" />,
@@ -203,7 +214,7 @@ export const Home: React.FC = () => {
                     {icons[cat.id]}
                   </div>
                   <span className="text-[11px] font-semibold text-[#20B6A3] tracking-wide uppercase">
-                    {cat.badge}
+                    {catCount} Specialized Services
                   </span>
                   <h3 className="text-lg font-bold font-['Poppins',sans-serif] text-[#17283C] mt-1 mb-2 group-hover:text-[#20B6A3] transition-colors">
                     {cat.name}
@@ -420,7 +431,7 @@ export const Home: React.FC = () => {
               to="/services"
               className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#20B6A3] hover:text-[#17283C] transition-colors group"
             >
-              <span>View all 68 services</span>
+              <span>View all {servicesList.length} services</span>
               <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
             </Link>
           </div>

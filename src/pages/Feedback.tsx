@@ -1,10 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
   getPublicApprovedFeedback,
+  subscribeApprovedFeedback,
   saveCustomerFeedback,
   type CustomerFeedback,
 } from '../lib/storage';
-import { fetchDynamicConfig, getDefaultConfigBundle } from '../lib/dynamicConfig';
+import { getDefaultConfigBundle, subscribeDynamicConfig } from '../lib/dynamicConfig';
 import type { ServiceItem } from '../data/servicesData';
 import {
   Star,
@@ -38,17 +39,17 @@ export const Feedback: React.FC = () => {
   const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
-    let active = true;
-    getPublicApprovedFeedback().then((items) => {
-      if (active) setFeedbackList(items);
+    const unsubFeedback = subscribeApprovedFeedback((items) => {
+      setFeedbackList(items);
     });
-    fetchDynamicConfig().then((cfg) => {
-      if (active && cfg.services.length > 0) {
+    const unsubConfig = subscribeDynamicConfig((cfg) => {
+      if (cfg.services.length > 0) {
         setServicesList(cfg.services);
       }
     });
     return () => {
-      active = false;
+      unsubFeedback();
+      unsubConfig();
     };
   }, []);
 

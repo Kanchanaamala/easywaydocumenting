@@ -4,7 +4,7 @@ import {
   SERVICE_CATEGORIES,
   type ServiceItem,
 } from '../data/servicesData';
-import { fetchDynamicConfig, getDefaultConfigBundle } from '../lib/dynamicConfig';
+import { getDefaultConfigBundle, subscribeDynamicConfig } from '../lib/dynamicConfig';
 import {
   Search,
   ArrowRight,
@@ -21,13 +21,9 @@ export const Services: React.FC = () => {
   const [servicesList, setServicesList] = useState<ServiceItem[]>(() => getDefaultConfigBundle().services);
 
   useEffect(() => {
-    let active = true;
-    fetchDynamicConfig().then((cfg) => {
-      if (active) setServicesList(cfg.services);
+    return subscribeDynamicConfig((cfg) => {
+      setServicesList(cfg.services);
     });
-    return () => {
-      active = false;
-    };
   }, []);
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory);
   const [searchQuery, setSearchQuery] = useState<string>('');

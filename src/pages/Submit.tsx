@@ -9,8 +9,8 @@ import {
   type UploadedFileRecord,
 } from '../lib/storage';
 import {
-  fetchDynamicConfig,
   getDefaultConfigBundle,
+  subscribeDynamicConfig,
 } from '../lib/dynamicConfig';
 import confetti from 'canvas-confetti';
 import {
@@ -111,11 +111,9 @@ export const Submit: React.FC = () => {
   const [copiedWhatsAppMsg, setCopiedWhatsAppMsg] = useState(false);
   const [showMsgPreview, setShowMsgPreview] = useState(false);
 
-  // Load live dynamic options from Supabase
+  // Load live dynamic options from Supabase (and stay synced with Admin edits)
   useEffect(() => {
-    let active = true;
-    fetchDynamicConfig().then((cfg) => {
-      if (!active) return;
+    return subscribeDynamicConfig((cfg) => {
       setDynamicServices(cfg.services);
       setCustomerTypes(cfg.customerTypes);
       setFormattingStyles(cfg.formattingStyles);
@@ -126,9 +124,6 @@ export const Submit: React.FC = () => {
       if (cfg.outputFormats.length > 0) setPreferredOutputFormat((prev) => (cfg.outputFormats.includes(prev) ? prev : cfg.outputFormats[0]));
       if (cfg.referralSources.length > 0) setReferralSource((prev) => (cfg.referralSources.includes(prev) ? prev : cfg.referralSources[0]));
     });
-    return () => {
-      active = false;
-    };
   }, []);
 
   // Pre-fill handling from URL parameters
@@ -137,13 +132,20 @@ export const Submit: React.FC = () => {
       setSelectedServices((prev) => [...prev, preSelectedService]);
     }
     if (preSelectedCategory) {
-      setSelectedCategory(preSelectedCategory);
+      const matchedCat = SERVICE_CATEGORIES.find(
+        (c) =>
+          c.name.toLowerCase() === preSelectedCategory.toLowerCase() ||
+          c.id.toLowerCase() === preSelectedCategory.toLowerCase()
+      );
+      setSelectedCategory(matchedCat ? matchedCat.name : preSelectedCategory);
     }
   }, [preSelectedService, preSelectedCategory]);
 
   // Current category's available dynamic services
   const categoryServices = dynamicServices.filter(
-    (s) => s.category.toLowerCase() === selectedCategory.toLowerCase()
+    (s) =>
+      s.category.toLowerCase() === selectedCategory.toLowerCase() ||
+      s.categoryId.toLowerCase() === selectedCategory.toLowerCase()
   );
 
   const toggleService = (serviceName: string) => {
@@ -675,21 +677,26 @@ export const Submit: React.FC = () => {
                   Main Service Category
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {SERVICE_CATEGORIES.map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setSelectedCategory(cat.name)}
-                      className={`p-3.5 rounded-xl border text-left transition-all ${
-                        selectedCategory === cat.name
-                          ? 'border-[#20B6A3] bg-[#20B6A3]/5 ring-2 ring-[#20B6A3]/20'
-                          : 'border-gray-200 bg-[#F7F5F0]/60 hover:bg-gray-100'
-                      }`}
-                    >
-                      <span className="block text-xs font-bold text-[#17283C]">{cat.name}</span>
-                      <span className="text-[10px] text-[#20B6A3] font-medium">{cat.badge}</span>
-                    </button>
-                  ))}
+                  {SERVICE_CATEGORIES.map((cat) => {
+                    const liveCount = dynamicServices.filter((s) => s.categoryId === cat.id).length;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat.name)}
+                        className={`p-3.5 rounded-xl border text-left transition-all ${
+                          selectedCategory === cat.name
+                            ? 'border-[#20B6A3] bg-[#20B6A3]/5 ring-2 ring-[#20B6A3]/20'
+                            : 'border-gray-200 bg-[#F7F5F0]/60 hover:bg-gray-100'
+                        }`}
+                      >
+                        <span className="block text-xs font-bold text-[#17283C]">{cat.name}</span>
+                        <span className="text-[10px] text-[#20B6A3] font-medium">
+                          {liveCount} Specialized Services
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

@@ -86,7 +86,7 @@ export const Footer: React.FC = () => {
               </li>
               <li>
                 <Link to="/services" className="text-gray-300 hover:text-[#20B6A3] transition-colors">
-                  Our Services (All 68)
+                  Our Services
                 </Link>
               </li>
               <li>

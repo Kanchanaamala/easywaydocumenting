@@ -57,6 +57,12 @@ export interface DynamicConfigBundle {
   referralSources: string[];
 }
 
+export interface ConfigMutationResult<T> {
+  success: boolean;
+  data: T;
+  error?: string;
+}
+
 export const getDefaultConfigBundle = (): DynamicConfigBundle => ({
   services: ALL_SERVICES,
   formattingStyles: DEFAULT_FORMATTING_STYLES,
@@ -106,8 +112,52 @@ export const fetchDynamicConfig = async (): Promise<DynamicConfigBundle> => {
   }
 };
 
-const upsertConfigKey = async (key: string, value: any): Promise<boolean> => {
-  if (!isSupabaseConfigured) return false;
+/**
+ * Subscribe to live dynamic_config updates via Supabase Realtime and window focus
+ */
+export const subscribeDynamicConfig = (onUpdate: (cfg: DynamicConfigBundle) => void): (() => void) => {
+  let active = true;
+  const refresh = () => {
+    fetchDynamicConfig().then((cfg) => {
+      if (active) onUpdate(cfg);
+    });
+  };
+
+  refresh();
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', refresh);
+  }
+
+  let channel: ReturnType<typeof supabase.channel> | null = null;
+  if (isSupabaseConfigured) {
+    channel = supabase
+      .channel(`dynamic-config-${Math.random().toString(36).slice(2, 8)}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'dynamic_config' },
+        () => {
+          refresh();
+        }
+      )
+      .subscribe();
+  }
+
+  return () => {
+    active = false;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', refresh);
+    }
+    if (channel) {
+      supabase.removeChannel(channel);
+    }
+  };
+};
+
+const upsertConfigKey = async (key: string, value: any): Promise<{ ok: boolean; error?: string }> => {
+  if (!isSupabaseConfigured) {
+    return { ok: false, error: 'Supabase environment variables are not configured.' };
+  }
   const { error } = await supabase.from('dynamic_config').upsert(
     {
       key,
@@ -118,9 +168,12 @@ const upsertConfigKey = async (key: string, value: any): Promise<boolean> => {
   );
   if (error) {
     console.error(`Failed to save dynamic config key "${key}":`, error);
-    return false;
+    return {
+      ok: false,
+      error: `${error.message} (Make sure supabase_setup.sql was run in Supabase SQL Editor and you are signed in as Admin.)`,
+    };
   }
-  return true;
+  return { ok: true };
 };
 
 // --- SERVICES ---
@@ -128,19 +181,28 @@ const upsertConfigKey = async (key: string, value: any): Promise<boolean> => {
 export const addDynamicService = async (
   currentServices: ServiceItem[],
   service: ServiceItem
-): Promise<{ success: boolean; updated: ServiceItem[] }> => {
+): Promise<ConfigMutationResult<ServiceItem[]>> => {
   const updated = [service, ...currentServices];
-  const ok = await upsertConfigKey(CONFIG_KEYS.SERVICES, updated);
-  return { success: ok, updated: ok ? updated : currentServices };
+  const { ok, error } = await upsertConfigKey(CONFIG_KEYS.SERVICES, updated);
+  return { success: ok, data: ok ? updated : currentServices, error };
+};
+
+export const updateDynamicService = async (
+  currentServices: ServiceItem[],
+  updatedService: ServiceItem
+): Promise<ConfigMutationResult<ServiceItem[]>> => {
+  const updated = currentServices.map((s) => (s.id === updatedService.id ? updatedService : s));
+  const { ok, error } = await upsertConfigKey(CONFIG_KEYS.SERVICES, updated);
+  return { success: ok, data: ok ? updated : currentServices, error };
 };
 
 export const deleteDynamicService = async (
   currentServices: ServiceItem[],
   serviceId: string
-): Promise<{ success: boolean; updated: ServiceItem[] }> => {
+): Promise<ConfigMutationResult<ServiceItem[]>> => {
   const updated = currentServices.filter((s) => s.id !== serviceId);
-  const ok = await upsertConfigKey(CONFIG_KEYS.SERVICES, updated);
-  return { success: ok, updated: ok ? updated : currentServices };
+  const { ok, error } = await upsertConfigKey(CONFIG_KEYS.SERVICES, updated);
+  return { success: ok, data: ok ? updated : currentServices, error };
 };
 
 // --- GENERIC STRING DROPDOWN HELPERS ---
@@ -149,24 +211,27 @@ const addConfigOption = async (
   key: string,
   currentList: string[],
   rawValue: string
-): Promise<{ success: boolean; updated: string[] }> => {
+): Promise<ConfigMutationResult<string[]>> => {
   const trimmed = rawValue.trim();
-  if (!trimmed || currentList.includes(trimmed)) {
-    return { success: false, updated: currentList };
+  if (!trimmed) {
+    return { success: false, data: currentList, error: 'Please enter a non-empty value.' };
+  }
+  if (currentList.includes(trimmed)) {
+    return { success: false, data: currentList, error: `"${trimmed}" already exists.` };
   }
   const updated = [...currentList, trimmed];
-  const ok = await upsertConfigKey(key, updated);
-  return { success: ok, updated: ok ? updated : currentList };
+  const { ok, error } = await upsertConfigKey(key, updated);
+  return { success: ok, data: ok ? updated : currentList, error };
 };
 
 const deleteConfigOption = async (
   key: string,
   currentList: string[],
   targetValue: string
-): Promise<{ success: boolean; updated: string[] }> => {
+): Promise<ConfigMutationResult<string[]>> => {
   const updated = currentList.filter((item) => item !== targetValue);
-  const ok = await upsertConfigKey(key, updated);
-  return { success: ok, updated: ok ? updated : currentList };
+  const { ok, error } = await upsertConfigKey(key, updated);
+  return { success: ok, data: ok ? updated : currentList, error };
 };
 
 export const addDynamicFormattingStyle = (list: string[], style: string) =>
@@ -195,7 +260,7 @@ export const deleteDynamicReferralSource = (list: string[], source: string) =>
 
 // --- RESET TO FACTORY DEFAULTS ---
 
-export const resetDynamicConfigToDefaults = async (): Promise<boolean> => {
+export const resetDynamicConfigToDefaults = async (): Promise<{ ok: boolean; error?: string }> => {
   const defaults = getDefaultConfigBundle();
   const results = await Promise.all([
     upsertConfigKey(CONFIG_KEYS.SERVICES, defaults.services),
@@ -204,5 +269,6 @@ export const resetDynamicConfigToDefaults = async (): Promise<boolean> => {
     upsertConfigKey(CONFIG_KEYS.CUSTOMER_TYPES, defaults.customerTypes),
     upsertConfigKey(CONFIG_KEYS.REFERRAL_SOURCES, defaults.referralSources),
   ]);
-  return results.every(Boolean);
+  const failed = results.find((r) => !r.ok);
+  return failed ? { ok: false, error: failed.error } : { ok: true };
 };
