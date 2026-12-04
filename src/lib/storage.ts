@@ -17,8 +17,18 @@ export interface UploadedFileRecord {
   fileSize: number;
   fileType: string;
   fileCategory: 'raw_content' | 'reference_template' | 'additional_ref';
-  dataUrl?: string; // base64 or object URL
+  storagePath?: string;
+  dataUrl?: string;
   uploadedAt: string;
+}
+
+export interface StagedUploadInput {
+  id: string;
+  file: File;
+  name: string;
+  size: number;
+  type: string;
+  category: 'raw_content' | 'reference_template' | 'additional_ref';
 }
 
 export type EnquiryStatus = 'New' | 'Under Review' | 'Quotation Sent' | 'In Progress' | 'Completed' | 'Cancelled';
@@ -59,332 +69,389 @@ export interface CustomerFeedback {
   submissionDate: string;
 }
 
-const STORAGE_KEYS = {
-  ENQUIRIES: 'ewd_project_enquiries_v1',
-  FEEDBACK: 'ewd_customer_feedback_v1',
+export interface ContactMessageInput {
+  name: string;
+  email: string;
+  phone?: string;
+  serviceOfInterest: string;
+  message: string;
+}
+
+const ENQUIRY_FILES_BUCKET = 'enquiry-files';
+
+export const mapRowToEnquiry = (row: any): ProjectEnquiry => ({
+  id: row.id,
+  customerId: row.customer_id || `CUST-${row.id}`,
+  customer: {
+    id: row.customer_id || `CUST-${row.id}`,
+    name: row.customer_name || '',
+    email: row.customer_email || '',
+    phone: row.customer_phone || '',
+    organization: row.organization || undefined,
+    customerType: (row.customer_type as Customer['customerType']) || 'Individual',
+    createdAt: row.created_at || new Date().toISOString(),
+  },
+  selectedCategory: row.selected_category || '',
+  selectedServices: Array.isArray(row.selected_services) ? row.selected_services : [],
+  projectTitle: row.project_title || '',
+  requirements: row.requirements || '',
+  numberOfPages: row.number_of_pages || undefined,
+  formattingStyle: row.formatting_style || '',
+  expectedDelivery: row.expected_delivery || '',
+  preferredOutputFormat: row.preferred_format || '',
+  additionalInstructions: row.additional_instructions || undefined,
+  referenceLinks: row.reference_links || undefined,
+  budget: row.budget || undefined,
+  referralSource: row.referral_source || undefined,
+  files: Array.isArray(row.files) ? row.files : [],
+  submissionDate: row.created_at || new Date().toISOString(),
+  status: (row.status as EnquiryStatus) || 'New',
+  adminNotes: row.admin_notes || undefined,
+});
+
+const mapRowToFeedback = (row: any): CustomerFeedback => ({
+  id: row.id,
+  customerName: row.customer_name || '',
+  email: row.email || '',
+  serviceUsed: row.service_used || '',
+  overallRating: Number(row.overall_rating) || 5,
+  qualityRating: Number(row.quality_rating) || 5,
+  deliveryRating: Number(row.delivery_rating) || 5,
+  whatLiked: row.what_liked || '',
+  suggestions: row.suggestions || undefined,
+  approvalStatus: (row.approval_status as CustomerFeedback['approvalStatus']) || 'Pending',
+  submissionDate: row.created_at || new Date().toISOString().split('T')[0],
+});
+
+const sanitizeFileName = (name: string): string => {
+  return name.replace(/[^a-zA-Z0-9._-]/g, '_');
 };
 
-// Seed initial realistic data for demonstration
-const INITIAL_ENQUIRIES: ProjectEnquiry[] = [
-  {
-    id: 'EWD-2026-1042',
-    customerId: 'CUST-001',
-    customer: {
-      id: 'CUST-001',
-      name: 'Dr. Arunkumar Rajendran',
-      email: 'arunkumar.phd@annauniv.edu',
-      phone: '+91 98402 44321',
-      organization: 'Anna University, Chennai',
-      customerType: 'Research Scholar',
-      createdAt: '2026-11-20T10:15:00Z',
-    },
-    selectedCategory: 'Academic & Research Documentation',
-    selectedServices: ['IEEE / Springer / Elsevier Template Formatting', 'References & Bibliography Formatting'],
-    projectTitle: 'Deep Neural Architecture for Edge Photovoltaic Monitoring',
-    requirements: 'Need IEEE Transactions on Industrial Informatics format. Convert 32 references to IEEE style with active DOIs. 8 pages two-column.',
-    numberOfPages: '8 Pages',
-    formattingStyle: 'IEEE',
-    expectedDelivery: '2026-11-25',
-    preferredOutputFormat: 'PDF & DOCX',
-    additionalInstructions: 'Double check figure 4 resolution and ensure equations (1)-(14) fit neatly without column clipping.',
-    referenceLinks: 'https://drive.google.com/sample-ieee-draft',
-    budget: '₹2,500 – ₹4,000',
-    referralSource: 'College',
-    files: [
-      {
-        id: 'FILE-101',
-        enquiryId: 'EWD-2026-1042',
-        fileName: 'Draft_Manuscript_v3_Final.docx',
-        fileSize: 3450000,
-        fileType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        fileCategory: 'raw_content',
-        uploadedAt: '2026-11-20T10:15:00Z',
-      },
-      {
-        id: 'FILE-102',
-        enquiryId: 'EWD-2026-1042',
-        fileName: 'IEEE_Transactions_Template.pdf',
-        fileSize: 820000,
-        fileType: 'application/pdf',
-        fileCategory: 'reference_template',
-        uploadedAt: '2026-11-20T10:15:00Z',
-      }
-    ],
-    submissionDate: '2026-11-20T10:15:00Z',
-    status: 'In Progress',
-    adminNotes: 'Assigned to senior academic editor. Formatting 90% completed.',
-  },
-  {
-    id: 'EWD-2026-1043',
-    customerId: 'CUST-002',
-    customer: {
-      id: 'CUST-002',
-      name: 'Priyanka Sharma',
-      email: 'priyanka.s@srmist.edu.in',
-      phone: '+91 97890 12890',
-      organization: 'SRM Institute of Science and Technology',
-      customerType: 'Student',
-      createdAt: '2026-11-22T14:30:00Z',
-    },
-    selectedCategory: 'Graphic Design Services',
-    selectedServices: ['College Symposium & Workshop Creatives', 'Instagram Story & Carousel Design', 'Standee Design'],
-    projectTitle: 'National Techfest "INNOVA-2027" Complete Branding Bundle',
-    requirements: 'Complete branding for 2-day national symposium. Need 1 main event poster, 4 Instagram carousels, 2 vertical roll-up standees.',
-    numberOfPages: '7 Designs',
-    formattingStyle: 'University-Specific Template',
-    expectedDelivery: '2026-11-26',
-    preferredOutputFormat: 'PNG / JPG & PDF',
-    additionalInstructions: 'Theme colors are Cyber Neon & Navy Blue. Logos of all 5 sponsors must be arranged along the bottom footer.',
-    budget: '₹4,000 – ₹7,000',
-    referralSource: 'Instagram',
-    files: [
-      {
-        id: 'FILE-201',
-        enquiryId: 'EWD-2026-1043',
-        fileName: 'Sponsor_Logos_HighRes.zip',
-        fileSize: 7890000,
-        fileType: 'application/zip',
-        fileCategory: 'additional_ref',
-        uploadedAt: '2026-11-22T14:30:00Z',
-      }
-    ],
-    submissionDate: '2026-11-22T14:30:00Z',
-    status: 'Quotation Sent',
-    adminNotes: 'Sent quotation of ₹5,500 via WhatsApp. Awaiting advance confirmation.',
-  },
-  {
-    id: 'EWD-2026-1044',
-    customerId: 'CUST-003',
-    customer: {
-      id: 'CUST-003',
-      name: 'Venkatesh Murthy',
-      email: 'venkat@nexustechlabs.com',
-      phone: '+91 94441 55678',
-      organization: 'Nexus Tech Labs Pvt Ltd',
-      customerType: 'Business',
-      createdAt: '2026-11-23T09:00:00Z',
-    },
-    selectedCategory: 'UI/UX & Digital Design Services',
-    selectedServices: ['Dashboard UI Design', 'Interactive Prototyping', 'Developer-Ready Figma Handoff'],
-    projectTitle: 'B2B Logistics Analytics Web Portal',
-    requirements: '12 responsive dashboard screens with shipment tracking, fleet telemetry graphs, driver payout modules, and role-based permissions.',
-    numberOfPages: '12 Screens',
-    formattingStyle: 'Not Applicable',
-    expectedDelivery: '2026-11-30',
-    preferredOutputFormat: 'Figma Link',
-    additionalInstructions: 'Design system must be clean and minimal. Include dark mode variant for night logistics operators.',
-    budget: '₹25,000+',
-    referralSource: 'Friends / Referral',
-    files: [],
-    submissionDate: '2026-11-23T09:00:00Z',
-    status: 'New',
-    adminNotes: 'High priority business lead. Schedule introductory consultation call.',
+/**
+ * Fetch all project enquiries from Supabase (Admin only)
+ */
+export const getStoredEnquiries = async (): Promise<ProjectEnquiry[]> => {
+  if (!isSupabaseConfigured) {
+    throw new Error('Supabase environment variables are not configured.');
   }
-];
 
-const INITIAL_FEEDBACK: CustomerFeedback[] = [
-  {
-    id: 'FB-001',
-    customerName: 'Dr. K. Swaminathan',
-    email: 'k.swami@iitm.ac.in',
-    serviceUsed: 'Springer LNCS Paper Formatting & Reference Check',
-    overallRating: 5,
-    qualityRating: 5,
-    deliveryRating: 5,
-    whatLiked: 'Flawless compliance with Springer LNCS! My conference paper was accepted without a single formatting revision from the reviewers. Highly recommended!',
-    suggestions: 'Keep up this standard. The turn-around time was even faster than promised.',
-    approvalStatus: 'Approved',
-    submissionDate: '2026-11-18',
-  },
-  {
-    id: 'FB-002',
-    customerName: 'Aishwarya R.',
-    email: 'aishu.designer@gmail.com',
-    serviceUsed: 'Thesis & Dissertation Formatting',
-    overallRating: 5,
-    qualityRating: 5,
-    deliveryRating: 5,
-    whatLiked: 'They converted my 220-page messy Word thesis into an immaculately organized document with Roman numbering for preliminary pages and automatic table of contents.',
-    suggestions: 'The WhatsApp support response is extraordinarily quick.',
-    approvalStatus: 'Approved',
-    submissionDate: '2026-11-19',
-  },
-  {
-    id: 'FB-003',
-    customerName: 'Mohamed Farhan',
-    email: 'farhan.mech@crescent.education',
-    serviceUsed: 'College Symposium & Workshop Creatives',
-    overallRating: 5,
-    qualityRating: 5,
-    deliveryRating: 4,
-    whatLiked: 'The poster and Instagram reels graphics they crafted for our mechanical symposium got huge reach. Every single design was crisp and modern.',
-    suggestions: 'Offering printed delivery would be an extra perk, but digital files were 100% print-ready.',
-    approvalStatus: 'Approved',
-    submissionDate: '2026-11-21',
-  },
-  {
-    id: 'FB-004',
-    customerName: 'Sneha Patel',
-    email: 'sneha@finpulse.io',
-    serviceUsed: 'Dashboard UI Design & Figma Handoff',
-    overallRating: 5,
-    qualityRating: 5,
-    deliveryRating: 5,
-    whatLiked: 'The Figma components with auto-layout saved our frontend developers days of work. Clean typography, perfect color contrast, and thoughtful UX.',
-    suggestions: 'Looking forward to working with Easy Way Documenting on our mobile app redesign as well.',
-    approvalStatus: 'Approved',
-    submissionDate: '2026-11-22',
-  }
-];
+  const { data, error } = await supabase
+    .from('project_enquiries')
+    .select('*')
+    .order('created_at', { ascending: false });
 
-// Helpers
-export const getStoredEnquiries = (): ProjectEnquiry[] => {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.ENQUIRIES);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEYS.ENQUIRIES, JSON.stringify(INITIAL_ENQUIRIES));
-      return INITIAL_ENQUIRIES;
-    }
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error('Failed to load enquiries', err);
-    return INITIAL_ENQUIRIES;
+  if (error) {
+    throw new Error(error.message || 'Failed to fetch enquiries from database.');
   }
+
+  return (data || []).map(mapRowToEnquiry);
 };
 
+/**
+ * Save a new project enquiry and upload attached files to private Supabase Storage
+ */
 export const saveProjectEnquiry = async (
-  enquiryData: Omit<ProjectEnquiry, 'id' | 'submissionDate' | 'status'>
+  enquiryData: Omit<ProjectEnquiry, 'id' | 'submissionDate' | 'status'>,
+  stagedUploads: StagedUploadInput[] = []
 ): Promise<{ success: boolean; enquiryId: string; error?: string }> => {
+  if (!isSupabaseConfigured) {
+    return {
+      success: false,
+      enquiryId: '',
+      error: 'Database is not configured. Please add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Netlify.',
+    };
+  }
+
   try {
     const timestamp = Date.now().toString().slice(-4);
-    const randomHex = Math.floor(1000 + Math.random() * 9000);
-    const generatedId = `EWD-${new Date().getFullYear()}-${timestamp || randomHex}`;
+    const randomTwo = Math.floor(10 + Math.random() * 90);
+    const generatedId = `EWD-${new Date().getFullYear()}-${timestamp}${randomTwo}`;
+    const submissionDate = new Date().toISOString();
 
-    const newEnquiry: ProjectEnquiry = {
-      ...enquiryData,
-      id: generatedId,
-      submissionDate: new Date().toISOString(),
-      status: 'New',
-    };
+    // 1. Upload all staged files securely to Supabase Storage bucket 'enquiry-files'
+    const uploadedFileRecords: UploadedFileRecord[] = [];
 
-    // Save locally
-    const current = getStoredEnquiries();
-    const updated = [newEnquiry, ...current];
-    localStorage.setItem(STORAGE_KEYS.ENQUIRIES, JSON.stringify(updated));
+    for (const item of stagedUploads) {
+      const safeName = sanitizeFileName(item.name);
+      const storagePath = `${generatedId}/${item.category}/${Date.now()}_${safeName}`;
 
-    // Also attempt Supabase sync if credentials are configured
-    if (isSupabaseConfigured) {
-      try {
-        await supabase.from('project_enquiries').insert([
-          {
-            id: generatedId,
-            customer_name: newEnquiry.customer.name,
-            customer_email: newEnquiry.customer.email,
-            customer_phone: newEnquiry.customer.phone,
-            organization: newEnquiry.customer.organization,
-            customer_type: newEnquiry.customer.customerType,
-            selected_category: newEnquiry.selectedCategory,
-            selected_services: newEnquiry.selectedServices,
-            project_title: newEnquiry.projectTitle,
-            requirements: newEnquiry.requirements,
-            formatting_style: newEnquiry.formattingStyle,
-            expected_delivery: newEnquiry.expectedDelivery,
-            preferred_format: newEnquiry.preferredOutputFormat,
-            budget: newEnquiry.budget,
-            status: 'New',
-            created_at: newEnquiry.submissionDate,
-          }
-        ]);
-      } catch (sbError) {
-        console.warn('Supabase sync skipped, stored safely in persistent local storage:', sbError);
+      const { data: uploadData, error: uploadError } = await supabase.storage
+        .from(ENQUIRY_FILES_BUCKET)
+        .upload(storagePath, item.file, {
+          cacheControl: '3600',
+          upsert: false,
+          contentType: item.type || 'application/octet-stream',
+        });
+
+      if (uploadError) {
+        console.error('File upload error:', uploadError);
+        return {
+          success: false,
+          enquiryId: '',
+          error: `File upload failed for "${item.name}": ${uploadError.message}`,
+        };
       }
+
+      uploadedFileRecords.push({
+        id: item.id,
+        enquiryId: generatedId,
+        fileName: item.name,
+        fileSize: item.size,
+        fileType: item.type,
+        fileCategory: item.category,
+        storagePath: uploadData.path,
+        uploadedAt: submissionDate,
+      });
+    }
+
+    // 2. Insert project enquiry row into Supabase PostgreSQL
+    const { error: insertError } = await supabase.from('project_enquiries').insert([
+      {
+        id: generatedId,
+        customer_id: enquiryData.customerId,
+        customer_name: enquiryData.customer.name,
+        customer_email: enquiryData.customer.email,
+        customer_phone: enquiryData.customer.phone,
+        organization: enquiryData.customer.organization || null,
+        customer_type: enquiryData.customer.customerType,
+        selected_category: enquiryData.selectedCategory,
+        selected_services: enquiryData.selectedServices,
+        project_title: enquiryData.projectTitle,
+        requirements: enquiryData.requirements,
+        number_of_pages: enquiryData.numberOfPages || null,
+        formatting_style: enquiryData.formattingStyle,
+        expected_delivery: enquiryData.expectedDelivery,
+        preferred_format: enquiryData.preferredOutputFormat,
+        additional_instructions: enquiryData.additionalInstructions || null,
+        reference_links: enquiryData.referenceLinks || null,
+        budget: enquiryData.budget || null,
+        referral_source: enquiryData.referralSource || null,
+        files: uploadedFileRecords,
+        status: 'New',
+        admin_notes: null,
+        created_at: submissionDate,
+      },
+    ]);
+
+    if (insertError) {
+      console.error('Supabase insert error:', insertError);
+      return {
+        success: false,
+        enquiryId: '',
+        error: `Failed to save enquiry: ${insertError.message}`,
+      };
     }
 
     return { success: true, enquiryId: generatedId };
   } catch (error: any) {
     console.error('Error saving project enquiry:', error);
-    return { success: false, enquiryId: '', error: error?.message || 'Failed to submit' };
+    return { success: false, enquiryId: '', error: error?.message || 'Failed to submit enquiry' };
   }
 };
 
-export const updateEnquiryStatus = (id: string, newStatus: EnquiryStatus, adminNotes?: string): boolean => {
-  try {
-    const list = getStoredEnquiries();
-    const index = list.findIndex(e => e.id === id);
-    if (index !== -1) {
-      list[index].status = newStatus;
-      if (adminNotes !== undefined) {
-        list[index].adminNotes = adminNotes;
-      }
-      localStorage.setItem(STORAGE_KEYS.ENQUIRIES, JSON.stringify(list));
-      return true;
-    }
+/**
+ * Update enquiry status and optional admin notes (Admin only)
+ */
+export const updateEnquiryStatus = async (
+  id: string,
+  newStatus: EnquiryStatus,
+  adminNotes?: string
+): Promise<boolean> => {
+  if (!isSupabaseConfigured) return false;
+
+  const updatePayload: Record<string, any> = { status: newStatus };
+  if (adminNotes !== undefined) {
+    updatePayload.admin_notes = adminNotes;
+  }
+
+  const { error } = await supabase
+    .from('project_enquiries')
+    .update(updatePayload)
+    .eq('id', id);
+
+  if (error) {
+    console.error('Failed to update enquiry status:', error);
     return false;
-  } catch (e) {
-    console.error(e);
-    return false;
   }
+  return true;
 };
 
-export const getStoredFeedback = (): CustomerFeedback[] => {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.FEEDBACK);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEYS.FEEDBACK, JSON.stringify(INITIAL_FEEDBACK));
-      return INITIAL_FEEDBACK;
-    }
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error('Failed to load feedback', err);
-    return INITIAL_FEEDBACK;
+/**
+ * Generate a temporary secure download URL for a private file in Supabase Storage (Admin only)
+ */
+export const getFileDownloadUrl = async (
+  storagePath: string,
+  fileName?: string
+): Promise<{ url: string | null; error?: string }> => {
+  if (!isSupabaseConfigured || !storagePath) {
+    return { url: null, error: 'File storage path not available.' };
   }
+
+  const { data, error } = await supabase.storage
+    .from(ENQUIRY_FILES_BUCKET)
+    .createSignedUrl(storagePath, 300, {
+      download: fileName || true,
+    });
+
+  if (error) {
+    console.error('Failed to generate signed download URL:', error);
+    return { url: null, error: error.message };
+  }
+
+  return { url: data?.signedUrl || null };
 };
 
+/**
+ * Fetch only Approved testimonials for public display (excludes customer email)
+ */
+export const getPublicApprovedFeedback = async (): Promise<CustomerFeedback[]> => {
+  if (!isSupabaseConfigured) return [];
+
+  const { data, error } = await supabase
+    .from('customer_feedback')
+    .select(
+      'id, customer_name, service_used, overall_rating, quality_rating, delivery_rating, what_liked, suggestions, approval_status, created_at'
+    )
+    .eq('approval_status', 'Approved')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    console.error('Failed to load approved feedback:', error);
+    return [];
+  }
+
+  return (data || []).map(mapRowToFeedback);
+};
+
+/**
+ * Fetch all testimonials for Admin moderation
+ */
+export const getStoredFeedback = async (): Promise<CustomerFeedback[]> => {
+  if (!isSupabaseConfigured) return [];
+
+  const { data, error } = await supabase
+    .from('customer_feedback')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    console.error('Failed to load admin feedback:', error);
+    return [];
+  }
+
+  return (data || []).map(mapRowToFeedback);
+};
+
+/**
+ * Save customer feedback (defaults to Pending for moderation unless specified by Admin)
+ */
 export const saveCustomerFeedback = async (
-  feedbackData: Omit<CustomerFeedback, 'id' | 'submissionDate' | 'approvalStatus'>
-): Promise<{ success: boolean; id: string }> => {
-  try {
-    const id = `FB-${Date.now().toString().slice(-5)}`;
-    const newRecord: CustomerFeedback = {
-      ...feedbackData,
-      id,
-      approvalStatus: 'Approved', // Auto-approved for realistic responsive demo; can be toggled in admin
-      submissionDate: new Date().toISOString().split('T')[0],
-    };
-    const list = getStoredFeedback();
-    const updated = [newRecord, ...list];
-    localStorage.setItem(STORAGE_KEYS.FEEDBACK, JSON.stringify(updated));
-    return { success: true, id };
-  } catch (e) {
-    console.error(e);
-    return { success: false, id: '' };
+  feedbackData: Omit<CustomerFeedback, 'id' | 'submissionDate' | 'approvalStatus'>,
+  approvalStatus: 'Pending' | 'Approved' | 'Rejected' = 'Pending'
+): Promise<{ success: boolean; id: string; record?: CustomerFeedback; error?: string }> => {
+  if (!isSupabaseConfigured) {
+    return { success: false, id: '', error: 'Supabase is not configured.' };
   }
-};
 
-export const updateFeedbackApproval = (id: string, status: 'Approved' | 'Rejected' | 'Pending'): boolean => {
   try {
-    const list = getStoredFeedback();
-    const index = list.findIndex(f => f.id === id);
-    if (index !== -1) {
-      list[index].approvalStatus = status;
-      localStorage.setItem(STORAGE_KEYS.FEEDBACK, JSON.stringify(list));
-      return true;
+    const id = `FB-${Date.now().toString().slice(-6)}`;
+    const submissionDate = new Date().toISOString().split('T')[0];
+
+    const { error } = await supabase.from('customer_feedback').insert([
+      {
+        id,
+        customer_name: feedbackData.customerName,
+        email: feedbackData.email,
+        service_used: feedbackData.serviceUsed,
+        overall_rating: feedbackData.overallRating,
+        quality_rating: feedbackData.qualityRating,
+        delivery_rating: feedbackData.deliveryRating,
+        what_liked: feedbackData.whatLiked,
+        suggestions: feedbackData.suggestions || null,
+        approval_status: approvalStatus,
+        created_at: submissionDate,
+      },
+    ]);
+
+    if (error) {
+      console.error('Error saving feedback:', error);
+      return { success: false, id: '', error: error.message };
     }
-    return false;
-  } catch (e) {
+
+    return {
+      success: true,
+      id,
+      record: {
+        ...feedbackData,
+        id,
+        approvalStatus,
+        submissionDate,
+      },
+    };
+  } catch (e: any) {
     console.error(e);
-    return false;
+    return { success: false, id: '', error: e?.message || 'Failed to save feedback.' };
   }
 };
 
-export const deleteCustomerFeedback = (id: string): boolean => {
-  try {
-    const list = getStoredFeedback();
-    const updated = list.filter(f => f.id !== id);
-    localStorage.setItem(STORAGE_KEYS.FEEDBACK, JSON.stringify(updated));
-    return true;
-  } catch (e) {
-    console.error('Failed to delete feedback:', e);
+export const updateFeedbackApproval = async (
+  id: string,
+  status: 'Approved' | 'Rejected' | 'Pending'
+): Promise<boolean> => {
+  if (!isSupabaseConfigured) return false;
+
+  const { error } = await supabase
+    .from('customer_feedback')
+    .update({ approval_status: status })
+    .eq('id', id);
+
+  if (error) {
+    console.error('Failed to update feedback status:', error);
     return false;
   }
+  return true;
+};
+
+export const deleteCustomerFeedback = async (id: string): Promise<boolean> => {
+  if (!isSupabaseConfigured) return false;
+
+  const { error } = await supabase
+    .from('customer_feedback')
+    .delete()
+    .eq('id', id);
+
+  if (error) {
+    console.error('Failed to delete feedback:', error);
+    return false;
+  }
+  return true;
+};
+
+/**
+ * Save a Contact Us page message to Supabase
+ */
+export const saveContactMessage = async (
+  data: ContactMessageInput
+): Promise<{ success: boolean; error?: string }> => {
+  if (!isSupabaseConfigured) {
+    return { success: false, error: 'Database connection is not configured.' };
+  }
+
+  const id = `MSG-${Date.now().toString().slice(-6)}`;
+  const { error } = await supabase.from('contact_messages').insert([
+    {
+      id,
+      name: data.name,
+      email: data.email,
+      phone: data.phone || null,
+      service_of_interest: data.serviceOfInterest,
+      message: data.message,
+    },
+  ]);
+
+  if (error) {
+    console.error('Failed to save contact message:', error);
+    return { success: false, error: error.message };
+  }
+  return { success: true };
 };

@@ -1,4 +1,5 @@
-// Analytics & Visitor Traffic Tracker for Easy Way Documenting
+// Analytics & Visitor Traffic Tracker for Easy Way Documenting (Supabase-backed)
+import { supabase, isSupabaseConfigured } from './supabaseClient';
 
 export interface PageViewEvent {
   id: string;
@@ -7,6 +8,7 @@ export interface PageViewEvent {
   timestamp: string;
   device: 'Desktop' | 'Mobile' | 'Tablet';
   referrer: string;
+  visitorId?: string;
 }
 
 export interface VisitorAnalyticsSummary {
@@ -19,139 +21,172 @@ export interface VisitorAnalyticsSummary {
   recentVisits: PageViewEvent[];
 }
 
-const STORAGE_KEYS = {
-  PAGE_VIEWS: 'ewd_page_views_v1',
-  VISITOR_ID: 'ewd_unique_visitor_id_v1',
-};
+const SESSION_VISITOR_KEY = 'ewd_visitor_session_id';
 
-// Seed realistic initial traffic data
-const INITIAL_PAGE_VIEWS: PageViewEvent[] = [
-  { id: 'pv-01', path: '/', pageTitle: 'Home', timestamp: new Date(Date.now() - 3 * 60000).toISOString(), device: 'Desktop', referrer: 'Direct' },
-  { id: 'pv-02', path: '/services', pageTitle: 'Our Services', timestamp: new Date(Date.now() - 7 * 60000).toISOString(), device: 'Mobile', referrer: 'Instagram' },
-  { id: 'pv-03', path: '/submit', pageTitle: 'Submit Project', timestamp: new Date(Date.now() - 12 * 60000).toISOString(), device: 'Desktop', referrer: 'Google Search' },
-  { id: 'pv-04', path: '/submit', pageTitle: 'Submit Project', timestamp: new Date(Date.now() - 25 * 60000).toISOString(), device: 'Mobile', referrer: 'WhatsApp' },
-  { id: 'pv-05', path: '/services', pageTitle: 'Our Services', timestamp: new Date(Date.now() - 40 * 60000).toISOString(), device: 'Desktop', referrer: 'Anna Univ Forum' },
-  { id: 'pv-06', path: '/how-it-works', pageTitle: 'How It Works', timestamp: new Date(Date.now() - 65 * 60000).toISOString(), device: 'Desktop', referrer: 'Google Search' },
-  { id: 'pv-07', path: '/feedback', pageTitle: 'Feedback & Reviews', timestamp: new Date(Date.now() - 90 * 60000).toISOString(), device: 'Mobile', referrer: 'Instagram' },
-  { id: 'pv-08', path: '/contact', pageTitle: 'Contact Us', timestamp: new Date(Date.now() - 110 * 60000).toISOString(), device: 'Mobile', referrer: 'Telegram' },
-  { id: 'pv-09', path: '/', pageTitle: 'Home', timestamp: new Date(Date.now() - 140 * 60000).toISOString(), device: 'Tablet', referrer: 'Direct' },
-  { id: 'pv-10', path: '/services', pageTitle: 'Our Services', timestamp: new Date(Date.now() - 180 * 60000).toISOString(), device: 'Desktop', referrer: 'Google Search' },
-];
-
-export const getStoredPageViews = (): PageViewEvent[] => {
+const getVisitorSessionId = (): string => {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.PAGE_VIEWS);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEYS.PAGE_VIEWS, JSON.stringify(INITIAL_PAGE_VIEWS));
-      return INITIAL_PAGE_VIEWS;
+    let vid = sessionStorage.getItem(SESSION_VISITOR_KEY);
+    if (!vid) {
+      vid = `vis-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      sessionStorage.setItem(SESSION_VISITOR_KEY, vid);
     }
-    return JSON.parse(raw);
-  } catch (e) {
-    console.error(e);
-    return INITIAL_PAGE_VIEWS;
+    return vid;
+  } catch {
+    return `vis-${Math.random().toString(36).slice(2, 8)}`;
   }
 };
 
-export const recordPageView = (path: string, pageTitle: string) => {
+export const recordPageView = async (path: string, pageTitle: string) => {
   // Avoid tracking admin panel internal pages as customer visits
-  if (path.startsWith('/admin')) return;
+  if (path.startsWith('/admin') || !isSupabaseConfigured) return;
 
   try {
-    const current = getStoredPageViews();
-    
-    // Detect device type
     const width = typeof window !== 'undefined' ? window.innerWidth : 1200;
     const device: 'Desktop' | 'Mobile' | 'Tablet' =
       width < 640 ? 'Mobile' : width < 1024 ? 'Tablet' : 'Desktop';
 
-    const newEvent: PageViewEvent = {
-      id: `pv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      path,
-      pageTitle,
-      timestamp: new Date().toISOString(),
-      device,
-      referrer: document.referrer ? new URL(document.referrer).hostname : 'Direct',
-    };
+    let referrer = 'Direct';
+    if (typeof document !== 'undefined' && document.referrer) {
+      try {
+        const host = new URL(document.referrer).hostname;
+        if (host && host !== window.location.hostname) {
+          referrer = host;
+        }
+      } catch {
+        referrer = 'Direct';
+      }
+    }
 
-    // Keep up to 200 recent events
-    const updated = [newEvent, ...current].slice(0, 200);
-    localStorage.setItem(STORAGE_KEYS.PAGE_VIEWS, JSON.stringify(updated));
+    const id = `pv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const visitorId = getVisitorSessionId();
+
+    await supabase.from('page_views').insert([
+      {
+        id,
+        path,
+        page_title: pageTitle,
+        device,
+        referrer,
+        visitor_id: visitorId,
+      },
+    ]);
   } catch (err) {
-    console.warn('Analytics tracking error:', err);
+    console.warn('Analytics tracking skipped:', err);
   }
 };
 
-export const getVisitorAnalyticsSummary = (): VisitorAnalyticsSummary => {
-  const events = getStoredPageViews();
-  const baseVisitCount = 1420; // Historical baseline traffic
-  const totalPageViews = baseVisitCount + events.length;
-  const uniqueVisitors = Math.round(totalPageViews * 0.44);
+export const getEmptyAnalyticsSummary = (): VisitorAnalyticsSummary => ({
+  totalPageViews: 0,
+  uniqueVisitors: 0,
+  viewsToday: 0,
+  popularPages: [],
+  deviceBreakdown: [
+    { device: 'Desktop', count: 0, pct: 0 },
+    { device: 'Mobile', count: 0, pct: 0 },
+    { device: 'Tablet', count: 0, pct: 0 },
+  ],
+  hourlyActivity: [],
+  recentVisits: [],
+});
 
-  // Today views
-  const todayStr = new Date().toISOString().split('T')[0];
-  const viewsToday = 84 + events.filter(e => e.timestamp.startsWith(todayStr)).length;
+export const getVisitorAnalyticsSummary = async (): Promise<VisitorAnalyticsSummary> => {
+  if (!isSupabaseConfigured) return getEmptyAnalyticsSummary();
 
-  // Pages map
-  const pageMap: Record<string, { label: string; count: number }> = {
-    '/': { label: 'Home Page', count: 520 },
-    '/services': { label: 'Our Services (All 68)', count: 430 },
-    '/submit': { label: 'Project Submission Form', count: 310 },
-    '/how-it-works': { label: 'How It Works', count: 95 },
-    '/contact': { label: 'Contact Us', count: 125 },
-    '/feedback': { label: 'Feedback & Reviews', count: 85 },
-    '/about': { label: 'About Us', count: 65 },
-  };
+  try {
+    const { data, error } = await supabase
+      .from('page_views')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(1000);
 
-  events.forEach((ev) => {
-    if (pageMap[ev.path]) {
-      pageMap[ev.path].count++;
-    } else {
-      pageMap[ev.path] = { label: ev.pageTitle || ev.path, count: 1 };
+    if (error || !data) {
+      return getEmptyAnalyticsSummary();
     }
-  });
 
-  const popularPages = Object.entries(pageMap)
-    .map(([path, data]) => ({
-      path,
-      label: data.label,
-      count: data.count,
-      pct: Math.round((data.count / totalPageViews) * 100),
-    }))
-    .sort((a, b) => b.count - a.count);
+    const events: PageViewEvent[] = data.map((row: any) => ({
+      id: row.id,
+      path: row.path || '/',
+      pageTitle: row.page_title || 'Page',
+      timestamp: row.created_at || new Date().toISOString(),
+      device: (row.device as PageViewEvent['device']) || 'Desktop',
+      referrer: row.referrer || 'Direct',
+      visitorId: row.visitor_id,
+    }));
 
-  // Device Breakdown
-  const deviceCounts: Record<string, number> = {
-    Mobile: 780,
-    Desktop: 560,
-    Tablet: 80,
-  };
-  events.forEach(e => {
-    deviceCounts[e.device] = (deviceCounts[e.device] || 0) + 1;
-  });
+    const totalPageViews = events.length;
+    const uniqueSet = new Set(events.map((e) => e.visitorId || e.id));
+    const uniqueVisitors = uniqueSet.size;
 
-  const deviceBreakdown = Object.entries(deviceCounts).map(([device, count]) => ({
-    device,
-    count,
-    pct: Math.round((count / totalPageViews) * 100),
-  }));
+    const todayStr = new Date().toISOString().split('T')[0];
+    const viewsToday = events.filter((e) => e.timestamp.startsWith(todayStr)).length;
 
-  // Hourly Activity mock trend
-  const hourlyActivity = [
-    { hour: '08:00', views: 42 },
-    { hour: '11:00', views: 98 },
-    { hour: '14:00', views: 135 },
-    { hour: '17:00', views: 160 },
-    { hour: '20:00', views: 210 },
-    { hour: '23:00', views: 88 },
-  ];
+    const pageLabels: Record<string, string> = {
+      '/': 'Home Page',
+      '/services': 'Our Services',
+      '/submit': 'Project Submission Form',
+      '/how-it-works': 'How It Works',
+      '/contact': 'Contact Us',
+      '/feedback': 'Feedback & Reviews',
+      '/about': 'About Us',
+    };
 
-  return {
-    totalPageViews,
-    uniqueVisitors,
-    viewsToday,
-    popularPages,
-    deviceBreakdown,
-    hourlyActivity,
-    recentVisits: events.slice(0, 15),
-  };
+    const pageCounts: Record<string, { label: string; count: number }> = {};
+    events.forEach((ev) => {
+      const label = pageLabels[ev.path] || ev.pageTitle || ev.path;
+      if (!pageCounts[ev.path]) {
+        pageCounts[ev.path] = { label, count: 0 };
+      }
+      pageCounts[ev.path].count += 1;
+    });
+
+    const popularPages = Object.entries(pageCounts)
+      .map(([path, info]) => ({
+        path,
+        label: info.label,
+        count: info.count,
+        pct: totalPageViews > 0 ? Math.round((info.count / totalPageViews) * 100) : 0,
+      }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+
+    const deviceCounts: Record<string, number> = { Desktop: 0, Mobile: 0, Tablet: 0 };
+    events.forEach((ev) => {
+      deviceCounts[ev.device] = (deviceCounts[ev.device] || 0) + 1;
+    });
+
+    const deviceBreakdown = Object.entries(deviceCounts).map(([device, count]) => ({
+      device,
+      count,
+      pct: totalPageViews > 0 ? Math.round((count / totalPageViews) * 100) : 0,
+    }));
+
+    // Real hourly activity for the last 8 hours
+    const now = new Date();
+    const hourlyActivity: { hour: string; views: number }[] = [];
+    for (let i = 7; i >= 0; i--) {
+      const slotStart = new Date(now.getTime() - i * 3600 * 1000);
+      slotStart.setMinutes(0, 0, 0);
+      const slotEnd = new Date(slotStart.getTime() + 3600 * 1000);
+      const count = events.filter((ev) => {
+        const t = new Date(ev.timestamp).getTime();
+        return t >= slotStart.getTime() && t < slotEnd.getTime();
+      }).length;
+      const h = slotStart.getHours();
+      const label = `${h % 12 || 12}${h >= 12 ? 'PM' : 'AM'}`;
+      hourlyActivity.push({ hour: label, views: count });
+    }
+
+    return {
+      totalPageViews,
+      uniqueVisitors,
+      viewsToday,
+      popularPages,
+      deviceBreakdown,
+      hourlyActivity,
+      recentVisits: events.slice(0, 10),
+    };
+  } catch (err) {
+    console.warn('Analytics summary load error:', err);
+    return getEmptyAnalyticsSummary();
+  }
 };

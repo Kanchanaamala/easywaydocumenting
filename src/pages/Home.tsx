@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   GraduationCap,
@@ -17,11 +17,21 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { SERVICE_CATEGORIES, ALL_SERVICES } from '../data/servicesData';
-import { getStoredFeedback } from '../lib/storage';
+import { getPublicApprovedFeedback, type CustomerFeedback } from '../lib/storage';
 
 export const Home: React.FC = () => {
-  const testimonials = getStoredFeedback().filter(f => f.approvalStatus === 'Approved').slice(0, 3);
+  const [testimonials, setTestimonials] = useState<CustomerFeedback[]>([]);
   const popularServices = ALL_SERVICES.filter(s => s.popular).slice(0, 6);
+
+  useEffect(() => {
+    let active = true;
+    getPublicApprovedFeedback().then((items) => {
+      if (active) setTestimonials(items.slice(0, 3));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   return (
     <div className="space-y-20 pb-16">

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 import {
   getStoredEnquiries,
   getStoredFeedback,
@@ -6,28 +7,29 @@ import {
   updateFeedbackApproval,
   saveCustomerFeedback,
   deleteCustomerFeedback,
+  getFileDownloadUrl,
+  mapRowToEnquiry,
   type ProjectEnquiry,
   type CustomerFeedback,
   type EnquiryStatus,
+  type UploadedFileRecord,
 } from '../lib/storage';
 import {
   getVisitorAnalyticsSummary,
+  getEmptyAnalyticsSummary,
   type VisitorAnalyticsSummary,
 } from '../lib/analytics';
 import {
-  getDynamicServices,
+  fetchDynamicConfig,
+  getDefaultConfigBundle,
   addDynamicService,
   deleteDynamicService,
-  getDynamicFormattingStyles,
   addDynamicFormattingStyle,
   deleteDynamicFormattingStyle,
-  getDynamicOutputFormats,
   addDynamicOutputFormat,
   deleteDynamicOutputFormat,
-  getDynamicCustomerTypes,
   addDynamicCustomerType,
   deleteDynamicCustomerType,
-  getDynamicReferralSources,
   addDynamicReferralSource,
   deleteDynamicReferralSource,
   resetDynamicConfigToDefaults,
@@ -81,12 +83,19 @@ import {
 } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
-  // Authentication State
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return sessionStorage.getItem('ewd_admin_authenticated') === 'true';
-  });
-  const [passcode, setPasscode] = useState('');
+  // Supabase Auth State
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [authChecking, setAuthChecking] = useState<boolean>(true);
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [signedInAdminEmail, setSignedInAdminEmail] = useState<string>('');
+
+  // Loading & Error State
+  const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+  const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
 
   // Active Tab: enquiries | analytics | feedback | config
   const [activeTab, setActiveTab] = useState<'enquiries' | 'analytics' | 'feedback' | 'config'>('enquiries');
@@ -124,15 +133,16 @@ export const AdminDashboard: React.FC = () => {
 
   // Visitor Tracking State
   const [visitorStats, setVisitorStats] = useState<VisitorAnalyticsSummary>(() =>
-    getVisitorAnalyticsSummary()
+    getEmptyAnalyticsSummary()
   );
 
   // Dynamic Content & Dropdowns State
-  const [dynamicServices, setDynamicServices] = useState<ServiceItem[]>([]);
-  const [formattingStyles, setFormattingStyles] = useState<string[]>([]);
-  const [outputFormats, setOutputFormats] = useState<string[]>([]);
-  const [customerTypes, setCustomerTypes] = useState<string[]>([]);
-  const [referralSources, setReferralSources] = useState<string[]>([]);
+  const defaultCfg = getDefaultConfigBundle();
+  const [dynamicServices, setDynamicServices] = useState<ServiceItem[]>(defaultCfg.services);
+  const [formattingStyles, setFormattingStyles] = useState<string[]>(defaultCfg.formattingStyles);
+  const [outputFormats, setOutputFormats] = useState<string[]>(defaultCfg.outputFormats);
+  const [customerTypes, setCustomerTypes] = useState<string[]>(defaultCfg.customerTypes);
+  const [referralSources, setReferralSources] = useState<string[]>(defaultCfg.referralSources);
 
   // Dropdown Quick Add Form Inputs
   const [newStyleInput, setNewStyleInput] = useState('');
@@ -158,23 +168,95 @@ export const AdminDashboard: React.FC = () => {
     setTimeout(() => setConfigToast(null), 3500);
   };
 
-  // Refresh lists from storage
-  const reloadData = () => {
-    setEnquiries(getStoredEnquiries());
-    setFeedbackList(getStoredFeedback());
-    setVisitorStats(getVisitorAnalyticsSummary());
-    setDynamicServices(getDynamicServices());
-    setFormattingStyles(getDynamicFormattingStyles());
-    setOutputFormats(getDynamicOutputFormats());
-    setCustomerTypes(getDynamicCustomerTypes());
-    setReferralSources(getDynamicReferralSources());
-  };
-
-  useEffect(() => {
-    if (isAuthenticated) {
-      reloadData();
+  // Refresh lists from Supabase
+  const reloadData = useCallback(async () => {
+    setIsLoadingData(true);
+    setDataError(null);
+    try {
+      const [enqRows, fbRows, stats, cfg] = await Promise.all([
+        getStoredEnquiries(),
+        getStoredFeedback(),
+        getVisitorAnalyticsSummary(),
+        fetchDynamicConfig(),
+      ]);
+      setEnquiries(enqRows);
+      setFeedbackList(fbRows);
+      setVisitorStats(stats);
+      setDynamicServices(cfg.services);
+      setFormattingStyles(cfg.formattingStyles);
+      setOutputFormats(cfg.outputFormats);
+      setCustomerTypes(cfg.customerTypes);
+      setReferralSources(cfg.referralSources);
+    } catch (err: any) {
+      console.error('Failed loading admin data:', err);
+      setDataError(
+        err?.message ||
+          'Unable to load records from Supabase. Please verify supabase_setup.sql has been executed in Supabase SQL Editor.'
+      );
+    } finally {
+      setIsLoadingData(false);
     }
-  }, [isAuthenticated]);
+  }, []);
+
+  // Check active Supabase Auth session on mount
+  useEffect(() => {
+    if (!isSupabaseConfigured) {
+      setAuthChecking(false);
+      return;
+    }
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      const authed = Boolean(session?.user);
+      setIsAuthenticated(authed);
+      setSignedInAdminEmail(session?.user?.email || '');
+      setAuthChecking(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      const authed = Boolean(session?.user);
+      setIsAuthenticated(authed);
+      setSignedInAdminEmail(session?.user?.email || '');
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // Load records & subscribe to live Realtime new submissions once authenticated
+  useEffect(() => {
+    if (!isAuthenticated || !isSupabaseConfigured) return;
+
+    reloadData();
+
+    const channel = supabase
+      .channel('admin-project-enquiries')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'project_enquiries' },
+        (payload) => {
+          const incoming = mapRowToEnquiry(payload.new);
+          setEnquiries((prev) =>
+            prev.some((e) => e.id === incoming.id) ? prev : [incoming, ...prev]
+          );
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'project_enquiries' },
+        (payload) => {
+          const updated = mapRowToEnquiry(payload.new);
+          setEnquiries((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [isAuthenticated, reloadData]);
 
   // When opening an enquiry modal, sync its status and notes
   useEffect(() => {
@@ -185,21 +267,40 @@ export const AdminDashboard: React.FC = () => {
     }
   }, [selectedEnquiry]);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    // Default admin security PIN: "admin2026" or "easyway"
-    if (passcode === 'admin2026' || passcode === 'easyway' || passcode === 'admin') {
-      setIsAuthenticated(true);
-      sessionStorage.setItem('ewd_admin_authenticated', 'true');
-      setAuthError('');
+    setAuthError('');
+
+    if (!isSupabaseConfigured) {
+      setAuthError(
+        'Supabase is not configured. Please add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Netlify Environment Variables.'
+      );
+      return;
+    }
+
+    setAuthLoading(true);
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: adminEmail.trim(),
+      password: adminPassword,
+    });
+    setAuthLoading(false);
+
+    if (error || !data.session) {
+      setAuthError(
+        error?.message || 'Invalid admin email or password. Make sure you created this user in Supabase Authentication -> Users.'
+      );
     } else {
-      setAuthError('Invalid administrator credentials. (Hint: use "admin2026")');
+      setIsAuthenticated(true);
+      setSignedInAdminEmail(data.user?.email || adminEmail.trim());
+      setAdminPassword('');
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
     setIsAuthenticated(false);
-    sessionStorage.removeItem('ewd_admin_authenticated');
+    setEnquiries([]);
+    setFeedbackList([]);
   };
 
   // Filtered Enquiries
@@ -224,10 +325,12 @@ export const AdminDashboard: React.FC = () => {
   }, [enquiries, searchQuery, statusFilter, categoryFilter, customerTypeFilter]);
 
   // Update Status in Table directly
-  const handleStatusChange = (enquiryId: string, newStatus: EnquiryStatus) => {
-    const success = updateEnquiryStatus(enquiryId, newStatus);
+  const handleStatusChange = async (enquiryId: string, newStatus: EnquiryStatus) => {
+    const success = await updateEnquiryStatus(enquiryId, newStatus);
     if (success) {
-      reloadData();
+      setEnquiries((prev) =>
+        prev.map((e) => (e.id === enquiryId ? { ...e, status: newStatus } : e))
+      );
       if (selectedEnquiry && selectedEnquiry.id === enquiryId) {
         setSelectedEnquiry({ ...selectedEnquiry, status: newStatus });
       }
@@ -235,11 +338,17 @@ export const AdminDashboard: React.FC = () => {
   };
 
   // Save Status & Notes from inside Details Modal
-  const handleSaveModalUpdates = () => {
+  const handleSaveModalUpdates = async () => {
     if (!selectedEnquiry) return;
-    const success = updateEnquiryStatus(selectedEnquiry.id, modalStatus, modalAdminNotes);
+    const success = await updateEnquiryStatus(selectedEnquiry.id, modalStatus, modalAdminNotes);
     if (success) {
-      reloadData();
+      setEnquiries((prev) =>
+        prev.map((e) =>
+          e.id === selectedEnquiry.id
+            ? { ...e, status: modalStatus, adminNotes: modalAdminNotes }
+            : e
+        )
+      );
       setSelectedEnquiry({
         ...selectedEnquiry,
         status: modalStatus,
@@ -250,14 +359,43 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  // Securely download uploaded customer file via Supabase Signed URL
+  const handleDownloadFile = async (file: UploadedFileRecord) => {
+    if (!file.storagePath) {
+      alert(`File "${file.fileName}" has no cloud storage path.`);
+      return;
+    }
+    setDownloadingFileId(file.id);
+    const { url, error } = await getFileDownloadUrl(file.storagePath, file.fileName);
+    setDownloadingFileId(null);
+
+    if (error || !url) {
+      alert(`Could not download "${file.fileName}": ${error || 'Access denied'}`);
+      return;
+    }
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.download = file.fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   // Feedback Approval Toggle
-  const handleFeedbackStatus = (id: string, status: 'Approved' | 'Rejected' | 'Pending') => {
-    updateFeedbackApproval(id, status);
-    reloadData();
+  const handleFeedbackStatus = async (id: string, status: 'Approved' | 'Rejected' | 'Pending') => {
+    const ok = await updateFeedbackApproval(id, status);
+    if (ok) {
+      setFeedbackList((prev) =>
+        prev.map((f) => (f.id === id ? { ...f, approvalStatus: status } : f))
+      );
+    }
   };
 
   // Add Feedback Submit Handler
-  const handleAddFeedbackSubmit = (e: React.FormEvent) => {
+  const handleAddFeedbackSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fbCustomerName.trim()) {
       alert('Please enter the customer name.');
@@ -268,24 +406,26 @@ export const AdminDashboard: React.FC = () => {
       return;
     }
 
-    const newFeedback: CustomerFeedback = {
-      id: `FB-${Date.now().toString().slice(-5)}`,
-      customerName: fbCustomerName.trim(),
-      email: fbEmail.trim() || 'client@feedback.local',
-      serviceUsed: fbServiceUsed.trim() || 'Academic & Research Documentation',
-      overallRating: Number(fbOverallRating) || 5,
-      qualityRating: Number(fbQualityRating) || 5,
-      deliveryRating: Number(fbDeliveryRating) || 5,
-      whatLiked: fbWhatLiked.trim(),
-      suggestions: fbSuggestions.trim() || undefined,
-      approvalStatus: fbApprovalStatus,
-      submissionDate: new Date().toISOString().split('T')[0],
-    };
+    const res = await saveCustomerFeedback(
+      {
+        customerName: fbCustomerName.trim(),
+        email: fbEmail.trim() || 'client@feedback.local',
+        serviceUsed: fbServiceUsed.trim() || 'Academic & Research Documentation',
+        overallRating: Number(fbOverallRating) || 5,
+        qualityRating: Number(fbQualityRating) || 5,
+        deliveryRating: Number(fbDeliveryRating) || 5,
+        whatLiked: fbWhatLiked.trim(),
+        suggestions: fbSuggestions.trim() || undefined,
+      },
+      fbApprovalStatus
+    );
 
-    const current = getStoredFeedback();
-    const updated = [newFeedback, ...current];
-    localStorage.setItem('ewd_customer_feedback_v1', JSON.stringify(updated));
-    setFeedbackList(updated);
+    if (!res.success || !res.record) {
+      alert(res.error || 'Failed to save testimonial to Supabase.');
+      return;
+    }
+
+    setFeedbackList((prev) => [res.record!, ...prev]);
 
     // Reset inputs
     setFbCustomerName('');
@@ -298,17 +438,19 @@ export const AdminDashboard: React.FC = () => {
     setFbSuggestions('');
     setFbApprovalStatus('Approved');
     setShowAddFeedbackForm(false);
-    setFbSuccessToast(`Testimonial from "${newFeedback.customerName}" added successfully!`);
+    setFbSuccessToast(`Testimonial from "${res.record.customerName}" added successfully!`);
     setTimeout(() => setFbSuccessToast(null), 3500);
   };
 
   // Delete Feedback Handler
-  const handleDeleteFeedback = (id: string, customerName: string) => {
+  const handleDeleteFeedback = async (id: string, customerName: string) => {
     if (window.confirm(`Are you sure you want to permanently delete feedback from "${customerName}"?`)) {
-      deleteCustomerFeedback(id);
-      setFeedbackList(getStoredFeedback());
-      setFbSuccessToast(`Feedback from "${customerName}" deleted.`);
-      setTimeout(() => setFbSuccessToast(null), 3000);
+      const ok = await deleteCustomerFeedback(id);
+      if (ok) {
+        setFeedbackList((prev) => prev.filter((f) => f.id !== id));
+        setFbSuccessToast(`Feedback from "${customerName}" deleted.`);
+        setTimeout(() => setFbSuccessToast(null), 3000);
+      }
     }
   };
 
@@ -500,7 +642,7 @@ export const AdminDashboard: React.FC = () => {
   }, [enquiries]);
 
   // --- DYNAMIC SERVICES & FORM DROPDOWNS HANDLERS ---
-  const handleCreateService = (e: React.FormEvent) => {
+  const handleCreateService = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newServiceName.trim()) {
       showToast('Please provide a service title.', 'info');
@@ -533,117 +675,137 @@ export const AdminDashboard: React.FC = () => {
       popular: newServicePopular,
     };
 
-    const ok = addDynamicService(newService);
-    if (ok) {
-      setDynamicServices(getDynamicServices());
+    const { success, updated } = await addDynamicService(dynamicServices, newService);
+    if (success) {
+      setDynamicServices(updated);
       setNewServiceName('');
       setNewServiceDesc('');
       setNewServiceFeatures('');
       setNewServicePopular(false);
       showToast(`Service "${newService.name}" published to live website and form!`);
     } else {
-      showToast('Failed to save service.', 'info');
+      showToast('Failed to save service to Supabase.', 'info');
     }
   };
 
-  const handleDeleteService = (serviceId: string, serviceName: string) => {
+  const handleDeleteService = async (serviceId: string, serviceName: string) => {
     if (
       window.confirm(
         `Are you sure you want to delete "${serviceName}"? It will be immediately removed from the Services page and Project Submit form.`
       )
     ) {
-      deleteDynamicService(serviceId);
-      setDynamicServices(getDynamicServices());
-      showToast(`Deleted "${serviceName}" from catalog.`);
+      const { success, updated } = await deleteDynamicService(dynamicServices, serviceId);
+      if (success) {
+        setDynamicServices(updated);
+        showToast(`Deleted "${serviceName}" from catalog.`);
+      }
     }
   };
 
   // Dynamic Formatting Style Handlers
-  const handleAddStyle = (e: React.FormEvent) => {
+  const handleAddStyle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newStyleInput.trim()) return;
-    if (addDynamicFormattingStyle(newStyleInput.trim())) {
-      setFormattingStyles(getDynamicFormattingStyles());
+    const label = newStyleInput.trim();
+    const { success, updated } = await addDynamicFormattingStyle(formattingStyles, label);
+    if (success) {
+      setFormattingStyles(updated);
       setNewStyleInput('');
-      showToast(`Added formatting style "${newStyleInput.trim()}"!`);
+      showToast(`Added formatting style "${label}"!`);
     } else {
-      showToast(`Style "${newStyleInput.trim()}" already exists or is empty.`, 'info');
+      showToast(`Style "${label}" already exists or could not be saved.`, 'info');
     }
   };
 
-  const handleDeleteStyle = (style: string) => {
-    deleteDynamicFormattingStyle(style);
-    setFormattingStyles(getDynamicFormattingStyles());
-    showToast(`Removed formatting style "${style}".`);
+  const handleDeleteStyle = async (style: string) => {
+    const { success, updated } = await deleteDynamicFormattingStyle(formattingStyles, style);
+    if (success) {
+      setFormattingStyles(updated);
+      showToast(`Removed formatting style "${style}".`);
+    }
   };
 
   // Dynamic Output Format Handlers
-  const handleAddOutputFormat = (e: React.FormEvent) => {
+  const handleAddOutputFormat = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFormatInput.trim()) return;
-    if (addDynamicOutputFormat(newFormatInput.trim())) {
-      setOutputFormats(getDynamicOutputFormats());
+    const label = newFormatInput.trim();
+    const { success, updated } = await addDynamicOutputFormat(outputFormats, label);
+    if (success) {
+      setOutputFormats(updated);
       setNewFormatInput('');
-      showToast(`Added output format "${newFormatInput.trim()}"!`);
+      showToast(`Added output format "${label}"!`);
     } else {
-      showToast(`Output format already exists.`, 'info');
+      showToast(`Output format already exists or could not be saved.`, 'info');
     }
   };
 
-  const handleDeleteOutputFormat = (format: string) => {
-    deleteDynamicOutputFormat(format);
-    setOutputFormats(getDynamicOutputFormats());
-    showToast(`Removed output format "${format}".`);
+  const handleDeleteOutputFormat = async (format: string) => {
+    const { success, updated } = await deleteDynamicOutputFormat(outputFormats, format);
+    if (success) {
+      setOutputFormats(updated);
+      showToast(`Removed output format "${format}".`);
+    }
   };
 
   // Dynamic Customer Type Handlers
-  const handleAddCustomerType = (e: React.FormEvent) => {
+  const handleAddCustomerType = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCustomerTypeInput.trim()) return;
-    if (addDynamicCustomerType(newCustomerTypeInput.trim())) {
-      setCustomerTypes(getDynamicCustomerTypes());
+    const label = newCustomerTypeInput.trim();
+    const { success, updated } = await addDynamicCustomerType(customerTypes, label);
+    if (success) {
+      setCustomerTypes(updated);
       setNewCustomerTypeInput('');
-      showToast(`Added customer type "${newCustomerTypeInput.trim()}"!`);
+      showToast(`Added customer type "${label}"!`);
     } else {
-      showToast(`Customer type already exists.`, 'info');
+      showToast(`Customer type already exists or could not be saved.`, 'info');
     }
   };
 
-  const handleDeleteCustomerType = (type: string) => {
-    deleteDynamicCustomerType(type);
-    setCustomerTypes(getDynamicCustomerTypes());
-    showToast(`Removed customer type "${type}".`);
+  const handleDeleteCustomerType = async (type: string) => {
+    const { success, updated } = await deleteDynamicCustomerType(customerTypes, type);
+    if (success) {
+      setCustomerTypes(updated);
+      showToast(`Removed customer type "${type}".`);
+    }
   };
 
   // Dynamic Referral Source Handlers
-  const handleAddReferralSource = (e: React.FormEvent) => {
+  const handleAddReferralSource = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newReferralInput.trim()) return;
-    if (addDynamicReferralSource(newReferralInput.trim())) {
-      setReferralSources(getDynamicReferralSources());
+    const label = newReferralInput.trim();
+    const { success, updated } = await addDynamicReferralSource(referralSources, label);
+    if (success) {
+      setReferralSources(updated);
       setNewReferralInput('');
-      showToast(`Added referral source "${newReferralInput.trim()}"!`);
+      showToast(`Added referral source "${label}"!`);
     } else {
-      showToast(`Referral source already exists.`, 'info');
+      showToast(`Referral source already exists or could not be saved.`, 'info');
     }
   };
 
-  const handleDeleteReferralSource = (source: string) => {
-    deleteDynamicReferralSource(source);
-    setReferralSources(getDynamicReferralSources());
-    showToast(`Removed referral source "${source}".`);
+  const handleDeleteReferralSource = async (source: string) => {
+    const { success, updated } = await deleteDynamicReferralSource(referralSources, source);
+    if (success) {
+      setReferralSources(updated);
+      showToast(`Removed referral source "${source}".`);
+    }
   };
 
   // Reset Everything to Defaults
-  const handleResetToDefaults = () => {
+  const handleResetToDefaults = async () => {
     if (
       window.confirm(
         'Are you sure you want to reset all dynamic services and dropdown items back to factory defaults?'
       )
     ) {
-      resetDynamicConfigToDefaults();
-      reloadData();
-      showToast('All services and dropdown options reset to factory defaults.');
+      const ok = await resetDynamicConfigToDefaults();
+      if (ok) {
+        await reloadData();
+        showToast('All services and dropdown options reset to factory defaults.');
+      }
     }
   };
 
@@ -661,7 +823,19 @@ export const AdminDashboard: React.FC = () => {
     });
   }, [dynamicServices, serviceSearchTerm, serviceCategoryTab]);
 
-  // If NOT logged in, show secure admin login card
+  // Checking active session
+  if (authChecking) {
+    return (
+      <div className="min-h-[70vh] flex items-center justify-center px-4 py-16">
+        <div className="flex flex-col items-center gap-3 text-[#17283C]">
+          <span className="w-8 h-8 border-4 border-[#20B6A3]/30 border-t-[#20B6A3] rounded-full animate-spin"></span>
+          <span className="text-xs font-semibold text-[#5C6E82]">Verifying secure admin session...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // If NOT logged in, show secure Supabase Auth login card
   if (!isAuthenticated) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center px-4 py-16">
@@ -679,12 +853,19 @@ export const AdminDashboard: React.FC = () => {
               Admin Control Portal
             </h1>
             <p className="text-xs text-[#5C6E82] mt-1">
-              Easy Way Documenting Internal Operations, Traffic &amp; Database
+              Sign in with your Supabase Administrator Account
             </p>
           </div>
 
+          {!isSupabaseConfigured && (
+            <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 p-3 rounded-xl text-left">
+              <strong>Setup Notice:</strong> Environment variables <code>VITE_SUPABASE_URL</code> and{' '}
+              <code>VITE_SUPABASE_ANON_KEY</code> are not configured yet on this deployment.
+            </div>
+          )}
+
           {authError && (
-            <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 p-3 rounded-xl">
+            <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 p-3 rounded-xl text-left">
               {authError}
             </div>
           )}
@@ -692,28 +873,43 @@ export const AdminDashboard: React.FC = () => {
           <form onSubmit={handleLogin} className="space-y-4">
             <div className="text-left">
               <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                Administrator Access PIN / Password
+                Administrator Email
+              </label>
+              <input
+                type="email"
+                required
+                placeholder="easywaydocumenting@gmail.com"
+                value={adminEmail}
+                onChange={(e) => setAdminEmail(e.target.value)}
+                className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm bg-[#F7F5F0]/50"
+              />
+            </div>
+
+            <div className="text-left">
+              <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                Password
               </label>
               <input
                 type="password"
                 required
-                placeholder="Enter admin passcode (e.g. admin2026)"
-                value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
+                placeholder="Enter your Supabase admin password"
+                value={adminPassword}
+                onChange={(e) => setAdminPassword(e.target.value)}
                 className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm bg-[#F7F5F0]/50"
               />
             </div>
 
             <button
               type="submit"
-              className="w-full bg-[#17283C] hover:bg-[#20B6A3] text-white text-sm font-bold py-3.5 rounded-xl shadow-md transition-colors"
+              disabled={authLoading}
+              className="w-full bg-[#17283C] hover:bg-[#20B6A3] text-white text-sm font-bold py-3.5 rounded-xl shadow-md transition-colors disabled:opacity-60"
             >
-              Sign In to Admin Portal
+              {authLoading ? 'Signing In...' : 'Sign In to Admin Portal'}
             </button>
           </form>
 
           <p className="text-[11px] text-gray-400">
-            Authorized personnel only. Sessions are encrypted and protected.
+            Authorized personnel only. Protected by Supabase Authentication &amp; Row Level Security.
           </p>
         </div>
       </div>
@@ -732,11 +928,16 @@ export const AdminDashboard: React.FC = () => {
               className="h-11 w-auto object-contain drop-shadow"
             />
             <div>
-              <h1 className="text-xl sm:text-2xl font-bold font-['Poppins',sans-serif]">
-                Operations &amp; Analytics Dashboard
+              <h1 className="text-xl sm:text-2xl font-bold font-['Poppins',sans-serif] flex items-center gap-2">
+                <span>Operations &amp; Analytics Dashboard</span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-full">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                  Live Sync
+                </span>
               </h1>
               <span className="text-xs text-gray-300">
-                Tracking {visitorStats.totalPageViews} Visits • {enquiries.length} Enquiries Recorded
+                {signedInAdminEmail ? `${signedInAdminEmail} • ` : ''}
+                {visitorStats.totalPageViews} Visits • {enquiries.length} Enquiries Recorded
               </span>
             </div>
           </div>
@@ -745,11 +946,12 @@ export const AdminDashboard: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <button
               onClick={reloadData}
-              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5 transition-colors"
-              title="Reload latest records from storage"
+              disabled={isLoadingData}
+              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-60"
+              title="Reload latest records from Supabase"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Refresh</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingData ? 'animate-spin' : ''}`} />
+              <span>{isLoadingData ? 'Syncing...' : 'Refresh'}</span>
             </button>
 
             <button
@@ -774,6 +976,15 @@ export const AdminDashboard: React.FC = () => {
 
       {/* Main Container */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+        {dataError && (
+          <div className="bg-rose-50 border border-rose-200 text-rose-800 px-5 py-4 rounded-2xl flex items-start gap-3 text-xs">
+            <AlertCircle className="w-5 h-5 shrink-0 text-rose-600 mt-0.5" />
+            <div>
+              <strong className="block font-bold">Database Sync Issue</strong>
+              <span>{dataError}</span>
+            </div>
+          </div>
+        )}
         
         {/* Navigation Tabs: Enquiries vs Analytics vs Feedback */}
         <div className="flex flex-wrap items-center gap-3 border-b border-gray-200 pb-3">
@@ -2563,17 +2774,15 @@ export const AdminDashboard: React.FC = () => {
                           {(file.fileSize / 1024).toFixed(1)} KB • {file.fileCategory.replace('_', ' ')}
                         </span>
                       </div>
-                      <a
-                        href={`#download-${file.id}`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          alert(`Downloading secure file: ${file.fileName}\n(Direct secure transfer link active)`);
-                        }}
-                        className="inline-flex items-center gap-1 bg-white hover:bg-gray-100 border border-gray-200 px-3 py-1.5 rounded-lg text-xs font-semibold text-[#17283C] transition-colors shrink-0"
+                      <button
+                        type="button"
+                        disabled={downloadingFileId === file.id}
+                        onClick={() => handleDownloadFile(file)}
+                        className="inline-flex items-center gap-1 bg-white hover:bg-gray-100 border border-gray-200 px-3 py-1.5 rounded-lg text-xs font-semibold text-[#17283C] transition-colors shrink-0 disabled:opacity-50"
                       >
                         <Download className="w-3.5 h-3.5 text-[#20B6A3]" />
-                        <span>Download</span>
-                      </a>
+                        <span>{downloadingFileId === file.id ? 'Preparing...' : 'Download'}</span>
+                      </button>
                     </div>
                   ))}
                 </div>

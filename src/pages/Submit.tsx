@@ -9,11 +9,8 @@ import {
   type UploadedFileRecord,
 } from '../lib/storage';
 import {
-  getDynamicServices,
-  getDynamicCustomerTypes,
-  getDynamicFormattingStyles,
-  getDynamicOutputFormats,
-  getDynamicReferralSources,
+  fetchDynamicConfig,
+  getDefaultConfigBundle,
 } from '../lib/dynamicConfig';
 import confetti from 'canvas-confetti';
 import {
@@ -58,19 +55,20 @@ export const Submit: React.FC = () => {
   const preSelectedService = searchParams.get('service');
   const preSelectedCategory = searchParams.get('cat');
 
-  // Dynamic Options state loaded from CMS / Admin settings
-  const [dynamicServices] = useState<ServiceItem[]>(() => getDynamicServices());
-  const [customerTypes] = useState<string[]>(() => getDynamicCustomerTypes());
-  const [formattingStyles] = useState<string[]>(() => getDynamicFormattingStyles());
-  const [outputFormats] = useState<string[]>(() => getDynamicOutputFormats());
-  const [referralSources] = useState<string[]>(() => getDynamicReferralSources());
+  // Dynamic Options state loaded from Supabase CMS / Admin settings
+  const defaults = getDefaultConfigBundle();
+  const [dynamicServices, setDynamicServices] = useState<ServiceItem[]>(defaults.services);
+  const [customerTypes, setCustomerTypes] = useState<string[]>(defaults.customerTypes);
+  const [formattingStyles, setFormattingStyles] = useState<string[]>(defaults.formattingStyles);
+  const [outputFormats, setOutputFormats] = useState<string[]>(defaults.outputFormats);
+  const [referralSources, setReferralSources] = useState<string[]>(defaults.referralSources);
 
   // Form State - Section A
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [organization, setOrganization] = useState('');
-  const [customerType, setCustomerType] = useState<string>(() => customerTypes[0] || 'Student');
+  const [customerType, setCustomerType] = useState<string>(defaults.customerTypes[0] || 'Student');
 
   // Form State - Section B
   const [selectedCategory, setSelectedCategory] = useState<string>(
@@ -84,9 +82,9 @@ export const Submit: React.FC = () => {
   const [projectTitle, setProjectTitle] = useState('');
   const [requirements, setRequirements] = useState('');
   const [numberOfPages, setNumberOfPages] = useState('');
-  const [formattingStyle, setFormattingStyle] = useState<string>(() => formattingStyles[0] || 'IEEE');
+  const [formattingStyle, setFormattingStyle] = useState<string>(defaults.formattingStyles[0] || 'IEEE');
   const [expectedDelivery, setExpectedDelivery] = useState('');
-  const [preferredOutputFormat, setPreferredOutputFormat] = useState<string>(() => outputFormats[0] || 'PDF & DOCX');
+  const [preferredOutputFormat, setPreferredOutputFormat] = useState<string>(defaults.outputFormats[0] || 'PDF & DOCX');
   const [additionalInstructions, setAdditionalInstructions] = useState('');
 
   // Form State - Section D (File Uploads)
@@ -112,6 +110,26 @@ export const Submit: React.FC = () => {
   const [whatsAppMsgText, setWhatsAppMsgText] = useState('');
   const [copiedWhatsAppMsg, setCopiedWhatsAppMsg] = useState(false);
   const [showMsgPreview, setShowMsgPreview] = useState(false);
+
+  // Load live dynamic options from Supabase
+  useEffect(() => {
+    let active = true;
+    fetchDynamicConfig().then((cfg) => {
+      if (!active) return;
+      setDynamicServices(cfg.services);
+      setCustomerTypes(cfg.customerTypes);
+      setFormattingStyles(cfg.formattingStyles);
+      setOutputFormats(cfg.outputFormats);
+      setReferralSources(cfg.referralSources);
+      if (cfg.customerTypes.length > 0) setCustomerType((prev) => (cfg.customerTypes.includes(prev) ? prev : cfg.customerTypes[0]));
+      if (cfg.formattingStyles.length > 0) setFormattingStyle((prev) => (cfg.formattingStyles.includes(prev) ? prev : cfg.formattingStyles[0]));
+      if (cfg.outputFormats.length > 0) setPreferredOutputFormat((prev) => (cfg.outputFormats.includes(prev) ? prev : cfg.outputFormats[0]));
+      if (cfg.referralSources.length > 0) setReferralSource((prev) => (cfg.referralSources.includes(prev) ? prev : cfg.referralSources[0]));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Pre-fill handling from URL parameters
   useEffect(() => {
@@ -269,7 +287,17 @@ export const Submit: React.FC = () => {
         files: uploadedRecords,
       };
 
-      const result = await saveProjectEnquiry(enquiryData);
+      const result = await saveProjectEnquiry(
+        enquiryData,
+        stagedFiles.map((sf) => ({
+          id: sf.id,
+          file: sf.file,
+          name: sf.name,
+          size: sf.size,
+          type: sf.type,
+          category: sf.category,
+        }))
+      );
 
       if (result.success && result.enquiryId) {
         setGeneratedEnquiryId(result.enquiryId);

@@ -1,10 +1,11 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
-  getStoredFeedback,
+  getPublicApprovedFeedback,
   saveCustomerFeedback,
   type CustomerFeedback,
 } from '../lib/storage';
-import { ALL_SERVICES } from '../data/servicesData';
+import { fetchDynamicConfig, getDefaultConfigBundle } from '../lib/dynamicConfig';
+import type { ServiceItem } from '../data/servicesData';
 import {
   Star,
   CheckCircle2,
@@ -18,16 +19,15 @@ import {
 import confetti from 'canvas-confetti';
 
 export const Feedback: React.FC = () => {
-  const [feedbackList, setFeedbackList] = useState<CustomerFeedback[]>(() =>
-    getStoredFeedback().filter((f) => f.approvalStatus === 'Approved')
-  );
+  const [feedbackList, setFeedbackList] = useState<CustomerFeedback[]>([]);
+  const [servicesList, setServicesList] = useState<ServiceItem[]>(() => getDefaultConfigBundle().services);
 
   const [filterRating, setFilterRating] = useState<number | 'all'>('all');
 
   // Form fields
   const [customerName, setCustomerName] = useState('');
   const [email, setEmail] = useState('');
-  const [serviceUsed, setServiceUsed] = useState(ALL_SERVICES[0].name);
+  const [serviceUsed, setServiceUsed] = useState(() => getDefaultConfigBundle().services[0]?.name || '');
   const [overallRating, setOverallRating] = useState(5);
   const [qualityRating, setQualityRating] = useState(5);
   const [deliveryRating, setDeliveryRating] = useState(5);
@@ -36,6 +36,21 @@ export const Feedback: React.FC = () => {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getPublicApprovedFeedback().then((items) => {
+      if (active) setFeedbackList(items);
+    });
+    fetchDynamicConfig().then((cfg) => {
+      if (active && cfg.services.length > 0) {
+        setServicesList(cfg.services);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const filteredFeed = useMemo(() => {
     if (filterRating === 'all') return feedbackList;
@@ -59,7 +74,7 @@ export const Feedback: React.FC = () => {
       deliveryRating,
       whatLiked,
       suggestions: suggestions || undefined,
-    });
+    }, 'Pending');
 
     setIsSubmitting(false);
     if (result.success) {
@@ -70,8 +85,10 @@ export const Feedback: React.FC = () => {
         origin: { y: 0.6 },
         colors: ['#20B6A3', '#F2A65A', '#17283C'],
       });
-      // Refresh approved list
-      setFeedbackList(getStoredFeedback().filter((f) => f.approvalStatus === 'Approved'));
+      const updated = await getPublicApprovedFeedback();
+      setFeedbackList(updated);
+    } else {
+      alert(result.error || 'Failed to submit feedback. Please try again.');
     }
   };
 
@@ -204,7 +221,7 @@ export const Feedback: React.FC = () => {
                       onChange={(e) => setServiceUsed(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-white"
                     >
-                      {ALL_SERVICES.map((s) => (
+                      {servicesList.map((s) => (
                         <option key={s.id} value={s.name}>
                           {s.name} ({s.category.split(' ')[0]})
                         </option>

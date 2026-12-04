@@ -1,4 +1,5 @@
 import { ALL_SERVICES, type ServiceItem } from '../data/servicesData';
+import { supabase, isSupabaseConfigured } from './supabaseClient';
 
 export const DEFAULT_FORMATTING_STYLES: string[] = [
   'IEEE',
@@ -40,196 +41,168 @@ export const DEFAULT_REFERRAL_SOURCES: string[] = [
   'Other',
 ];
 
-const STORAGE_KEYS = {
-  SERVICES: 'ewd_dynamic_services_v1',
-  FORMATTING_STYLES: 'ewd_dynamic_formatting_styles_v1',
-  OUTPUT_FORMATS: 'ewd_dynamic_output_formats_v1',
-  CUSTOMER_TYPES: 'ewd_dynamic_customer_types_v1',
-  REFERRAL_SOURCES: 'ewd_dynamic_referral_sources_v1',
-};
+const CONFIG_KEYS = {
+  SERVICES: 'services',
+  FORMATTING_STYLES: 'formatting_styles',
+  OUTPUT_FORMATS: 'output_formats',
+  CUSTOMER_TYPES: 'customer_types',
+  REFERRAL_SOURCES: 'referral_sources',
+} as const;
 
-// --- DYNAMIC SERVICES MANAGEMENT ---
+export interface DynamicConfigBundle {
+  services: ServiceItem[];
+  formattingStyles: string[];
+  outputFormats: string[];
+  customerTypes: string[];
+  referralSources: string[];
+}
 
-export const getDynamicServices = (): ServiceItem[] => {
+export const getDefaultConfigBundle = (): DynamicConfigBundle => ({
+  services: ALL_SERVICES,
+  formattingStyles: DEFAULT_FORMATTING_STYLES,
+  outputFormats: DEFAULT_OUTPUT_FORMATS,
+  customerTypes: DEFAULT_CUSTOMER_TYPES,
+  referralSources: DEFAULT_REFERRAL_SOURCES,
+});
+
+/**
+ * Fetch all dynamic services & dropdown options from Supabase `dynamic_config` table
+ */
+export const fetchDynamicConfig = async (): Promise<DynamicConfigBundle> => {
+  const defaults = getDefaultConfigBundle();
+  if (!isSupabaseConfigured) return defaults;
+
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.SERVICES);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(ALL_SERVICES));
-      return ALL_SERVICES;
+    const { data, error } = await supabase.from('dynamic_config').select('key, value');
+    if (error || !data) {
+      return defaults;
     }
-    return JSON.parse(raw);
-  } catch (e) {
-    console.error('Failed to read dynamic services', e);
-    return ALL_SERVICES;
+
+    const map = new Map<string, any>();
+    data.forEach((row) => {
+      map.set(row.key, row.value);
+    });
+
+    return {
+      services: Array.isArray(map.get(CONFIG_KEYS.SERVICES))
+        ? map.get(CONFIG_KEYS.SERVICES)
+        : defaults.services,
+      formattingStyles: Array.isArray(map.get(CONFIG_KEYS.FORMATTING_STYLES))
+        ? map.get(CONFIG_KEYS.FORMATTING_STYLES)
+        : defaults.formattingStyles,
+      outputFormats: Array.isArray(map.get(CONFIG_KEYS.OUTPUT_FORMATS))
+        ? map.get(CONFIG_KEYS.OUTPUT_FORMATS)
+        : defaults.outputFormats,
+      customerTypes: Array.isArray(map.get(CONFIG_KEYS.CUSTOMER_TYPES))
+        ? map.get(CONFIG_KEYS.CUSTOMER_TYPES)
+        : defaults.customerTypes,
+      referralSources: Array.isArray(map.get(CONFIG_KEYS.REFERRAL_SOURCES))
+        ? map.get(CONFIG_KEYS.REFERRAL_SOURCES)
+        : defaults.referralSources,
+    };
+  } catch (err) {
+    console.warn('Could not fetch dynamic config, using defaults:', err);
+    return defaults;
   }
 };
 
-export const saveDynamicServices = (services: ServiceItem[]) => {
-  try {
-    localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(services));
-  } catch (e) {
-    console.error('Failed to save dynamic services', e);
-  }
-};
-
-export const addDynamicService = (service: ServiceItem): boolean => {
-  try {
-    const current = getDynamicServices();
-    const updated = [service, ...current];
-    saveDynamicServices(updated);
-    return true;
-  } catch (e) {
-    console.error(e);
+const upsertConfigKey = async (key: string, value: any): Promise<boolean> => {
+  if (!isSupabaseConfigured) return false;
+  const { error } = await supabase.from('dynamic_config').upsert(
+    {
+      key,
+      value,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'key' }
+  );
+  if (error) {
+    console.error(`Failed to save dynamic config key "${key}":`, error);
     return false;
   }
+  return true;
 };
 
-export const deleteDynamicService = (serviceId: string): boolean => {
-  try {
-    const current = getDynamicServices();
-    const updated = current.filter((s) => s.id !== serviceId);
-    saveDynamicServices(updated);
-    return true;
-  } catch (e) {
-    console.error(e);
-    return false;
+// --- SERVICES ---
+
+export const addDynamicService = async (
+  currentServices: ServiceItem[],
+  service: ServiceItem
+): Promise<{ success: boolean; updated: ServiceItem[] }> => {
+  const updated = [service, ...currentServices];
+  const ok = await upsertConfigKey(CONFIG_KEYS.SERVICES, updated);
+  return { success: ok, updated: ok ? updated : currentServices };
+};
+
+export const deleteDynamicService = async (
+  currentServices: ServiceItem[],
+  serviceId: string
+): Promise<{ success: boolean; updated: ServiceItem[] }> => {
+  const updated = currentServices.filter((s) => s.id !== serviceId);
+  const ok = await upsertConfigKey(CONFIG_KEYS.SERVICES, updated);
+  return { success: ok, updated: ok ? updated : currentServices };
+};
+
+// --- GENERIC STRING DROPDOWN HELPERS ---
+
+const addConfigOption = async (
+  key: string,
+  currentList: string[],
+  rawValue: string
+): Promise<{ success: boolean; updated: string[] }> => {
+  const trimmed = rawValue.trim();
+  if (!trimmed || currentList.includes(trimmed)) {
+    return { success: false, updated: currentList };
   }
+  const updated = [...currentList, trimmed];
+  const ok = await upsertConfigKey(key, updated);
+  return { success: ok, updated: ok ? updated : currentList };
 };
 
-// --- DYNAMIC FORMATTING STYLES ---
-
-export const getDynamicFormattingStyles = (): string[] => {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.FORMATTING_STYLES);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEYS.FORMATTING_STYLES, JSON.stringify(DEFAULT_FORMATTING_STYLES));
-      return DEFAULT_FORMATTING_STYLES;
-    }
-    return JSON.parse(raw);
-  } catch {
-    return DEFAULT_FORMATTING_STYLES;
-  }
+const deleteConfigOption = async (
+  key: string,
+  currentList: string[],
+  targetValue: string
+): Promise<{ success: boolean; updated: string[] }> => {
+  const updated = currentList.filter((item) => item !== targetValue);
+  const ok = await upsertConfigKey(key, updated);
+  return { success: ok, updated: ok ? updated : currentList };
 };
 
-export const addDynamicFormattingStyle = (style: string): boolean => {
-  const trimmed = style.trim();
-  if (!trimmed) return false;
-  const list = getDynamicFormattingStyles();
-  if (list.includes(trimmed)) return false;
-  const updated = [...list, trimmed];
-  localStorage.setItem(STORAGE_KEYS.FORMATTING_STYLES, JSON.stringify(updated));
-  return true;
-};
+export const addDynamicFormattingStyle = (list: string[], style: string) =>
+  addConfigOption(CONFIG_KEYS.FORMATTING_STYLES, list, style);
 
-export const deleteDynamicFormattingStyle = (style: string): boolean => {
-  const list = getDynamicFormattingStyles();
-  const updated = list.filter((s) => s !== style);
-  localStorage.setItem(STORAGE_KEYS.FORMATTING_STYLES, JSON.stringify(updated));
-  return true;
-};
+export const deleteDynamicFormattingStyle = (list: string[], style: string) =>
+  deleteConfigOption(CONFIG_KEYS.FORMATTING_STYLES, list, style);
 
-// --- DYNAMIC OUTPUT FORMATS ---
+export const addDynamicOutputFormat = (list: string[], format: string) =>
+  addConfigOption(CONFIG_KEYS.OUTPUT_FORMATS, list, format);
 
-export const getDynamicOutputFormats = (): string[] => {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.OUTPUT_FORMATS);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEYS.OUTPUT_FORMATS, JSON.stringify(DEFAULT_OUTPUT_FORMATS));
-      return DEFAULT_OUTPUT_FORMATS;
-    }
-    return JSON.parse(raw);
-  } catch {
-    return DEFAULT_OUTPUT_FORMATS;
-  }
-};
+export const deleteDynamicOutputFormat = (list: string[], format: string) =>
+  deleteConfigOption(CONFIG_KEYS.OUTPUT_FORMATS, list, format);
 
-export const addDynamicOutputFormat = (format: string): boolean => {
-  const trimmed = format.trim();
-  if (!trimmed) return false;
-  const list = getDynamicOutputFormats();
-  if (list.includes(trimmed)) return false;
-  const updated = [...list, trimmed];
-  localStorage.setItem(STORAGE_KEYS.OUTPUT_FORMATS, JSON.stringify(updated));
-  return true;
-};
+export const addDynamicCustomerType = (list: string[], type: string) =>
+  addConfigOption(CONFIG_KEYS.CUSTOMER_TYPES, list, type);
 
-export const deleteDynamicOutputFormat = (format: string): boolean => {
-  const list = getDynamicOutputFormats();
-  const updated = list.filter((f) => f !== format);
-  localStorage.setItem(STORAGE_KEYS.OUTPUT_FORMATS, JSON.stringify(updated));
-  return true;
-};
+export const deleteDynamicCustomerType = (list: string[], type: string) =>
+  deleteConfigOption(CONFIG_KEYS.CUSTOMER_TYPES, list, type);
 
-// --- DYNAMIC CUSTOMER TYPES ---
+export const addDynamicReferralSource = (list: string[], source: string) =>
+  addConfigOption(CONFIG_KEYS.REFERRAL_SOURCES, list, source);
 
-export const getDynamicCustomerTypes = (): string[] => {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.CUSTOMER_TYPES);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEYS.CUSTOMER_TYPES, JSON.stringify(DEFAULT_CUSTOMER_TYPES));
-      return DEFAULT_CUSTOMER_TYPES;
-    }
-    return JSON.parse(raw);
-  } catch {
-    return DEFAULT_CUSTOMER_TYPES;
-  }
-};
+export const deleteDynamicReferralSource = (list: string[], source: string) =>
+  deleteConfigOption(CONFIG_KEYS.REFERRAL_SOURCES, list, source);
 
-export const addDynamicCustomerType = (type: string): boolean => {
-  const trimmed = type.trim();
-  if (!trimmed) return false;
-  const list = getDynamicCustomerTypes();
-  if (list.includes(trimmed)) return false;
-  const updated = [...list, trimmed];
-  localStorage.setItem(STORAGE_KEYS.CUSTOMER_TYPES, JSON.stringify(updated));
-  return true;
-};
+// --- RESET TO FACTORY DEFAULTS ---
 
-export const deleteDynamicCustomerType = (type: string): boolean => {
-  const list = getDynamicCustomerTypes();
-  const updated = list.filter((t) => t !== type);
-  localStorage.setItem(STORAGE_KEYS.CUSTOMER_TYPES, JSON.stringify(updated));
-  return true;
-};
-
-// --- DYNAMIC REFERRAL SOURCES ---
-
-export const getDynamicReferralSources = (): string[] => {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEYS.REFERRAL_SOURCES);
-    if (!raw) {
-      localStorage.setItem(STORAGE_KEYS.REFERRAL_SOURCES, JSON.stringify(DEFAULT_REFERRAL_SOURCES));
-      return DEFAULT_REFERRAL_SOURCES;
-    }
-    return JSON.parse(raw);
-  } catch {
-    return DEFAULT_REFERRAL_SOURCES;
-  }
-};
-
-export const addDynamicReferralSource = (source: string): boolean => {
-  const trimmed = source.trim();
-  if (!trimmed) return false;
-  const list = getDynamicReferralSources();
-  if (list.includes(trimmed)) return false;
-  const updated = [...list, trimmed];
-  localStorage.setItem(STORAGE_KEYS.REFERRAL_SOURCES, JSON.stringify(updated));
-  return true;
-};
-
-export const deleteDynamicReferralSource = (source: string): boolean => {
-  const list = getDynamicReferralSources();
-  const updated = list.filter((s) => s !== source);
-  localStorage.setItem(STORAGE_KEYS.REFERRAL_SOURCES, JSON.stringify(updated));
-  return true;
-};
-
-// --- RESET TO DEFAULTS ---
-
-export const resetDynamicConfigToDefaults = () => {
-  localStorage.setItem(STORAGE_KEYS.SERVICES, JSON.stringify(ALL_SERVICES));
-  localStorage.setItem(STORAGE_KEYS.FORMATTING_STYLES, JSON.stringify(DEFAULT_FORMATTING_STYLES));
-  localStorage.setItem(STORAGE_KEYS.OUTPUT_FORMATS, JSON.stringify(DEFAULT_OUTPUT_FORMATS));
-  localStorage.setItem(STORAGE_KEYS.CUSTOMER_TYPES, JSON.stringify(DEFAULT_CUSTOMER_TYPES));
-  localStorage.setItem(STORAGE_KEYS.REFERRAL_SOURCES, JSON.stringify(DEFAULT_REFERRAL_SOURCES));
+export const resetDynamicConfigToDefaults = async (): Promise<boolean> => {
+  const defaults = getDefaultConfigBundle();
+  const results = await Promise.all([
+    upsertConfigKey(CONFIG_KEYS.SERVICES, defaults.services),
+    upsertConfigKey(CONFIG_KEYS.FORMATTING_STYLES, defaults.formattingStyles),
+    upsertConfigKey(CONFIG_KEYS.OUTPUT_FORMATS, defaults.outputFormats),
+    upsertConfigKey(CONFIG_KEYS.CUSTOMER_TYPES, defaults.customerTypes),
+    upsertConfigKey(CONFIG_KEYS.REFERRAL_SOURCES, defaults.referralSources),
+  ]);
+  return results.every(Boolean);
 };

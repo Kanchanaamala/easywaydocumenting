@@ -9,6 +9,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { saveContactMessage } from '../lib/storage';
 
 const InstagramIcon: React.FC<{ className?: string }> = ({ className = "w-5 h-5" }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -27,7 +28,7 @@ export const Contact: React.FC = () => {
   const [submitted, setSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !email.trim() || !message.trim()) {
       alert('Please fill out all required fields.');
@@ -35,8 +36,16 @@ export const Contact: React.FC = () => {
     }
 
     setIsSubmitting(true);
-    setTimeout(() => {
-      setIsSubmitting(false);
+    const result = await saveContactMessage({
+      name: name.trim(),
+      email: email.trim(),
+      phone: phone.trim() || undefined,
+      serviceOfInterest,
+      message: message.trim(),
+    });
+
+    setIsSubmitting(false);
+    if (result.success) {
       setSubmitted(true);
       confetti({
         particleCount: 60,
@@ -44,7 +53,9 @@ export const Contact: React.FC = () => {
         origin: { y: 0.6 },
         colors: ['#20B6A3', '#17283C'],
       });
-    }, 600);
+    } else {
+      alert(result.error || 'Could not send your message. Please try again or reach us on WhatsApp.');
+    }
   };
 
   return (
