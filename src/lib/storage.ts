@@ -190,10 +190,13 @@ export const saveProjectEnquiry = async (
 
       if (uploadError) {
         console.error('File upload error:', uploadError);
+        const isBucketMissing = uploadError.message?.toLowerCase().includes('bucket not found');
         return {
           success: false,
           enquiryId: '',
-          error: `File upload failed for "${item.name}": ${uploadError.message}`,
+          error: isBucketMissing
+            ? `Storage bucket "enquiry-files" does not exist in Supabase yet. Please open Supabase Dashboard -> Storage -> New bucket, name it "enquiry-files", or run supabase_setup.sql in SQL Editor.`
+            : `File upload failed for "${item.name}": ${uploadError.message}`,
         };
       }
 

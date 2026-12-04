@@ -216,28 +216,32 @@ INSERT INTO storage.buckets (id, name, public, file_size_limit)
 VALUES ('enquiry-files', 'enquiry-files', false, 52428800)
 ON CONFLICT (id) DO NOTHING;
 
--- Allow customers to upload files (raw content, templates, references) during form submission
-DROP POLICY IF EXISTS "Allow public upload to enquiry-files" ON storage.objects;
-CREATE POLICY "Allow public upload to enquiry-files"
-  ON storage.objects
-  FOR INSERT
-  TO anon, authenticated
-  WITH CHECK (bucket_id = 'enquiry-files');
+DO $$
+BEGIN
+  DROP POLICY IF EXISTS "Allow public upload to enquiry-files" ON storage.objects;
+  CREATE POLICY "Allow public upload to enquiry-files"
+    ON storage.objects
+    FOR INSERT
+    TO anon, authenticated
+    WITH CHECK (bucket_id = 'enquiry-files');
 
--- Only authenticated admins can view/download or delete uploaded customer files
-DROP POLICY IF EXISTS "Allow admin read enquiry-files" ON storage.objects;
-CREATE POLICY "Allow admin read enquiry-files"
-  ON storage.objects
-  FOR SELECT
-  TO authenticated
-  USING (bucket_id = 'enquiry-files');
+  DROP POLICY IF EXISTS "Allow admin read enquiry-files" ON storage.objects;
+  CREATE POLICY "Allow admin read enquiry-files"
+    ON storage.objects
+    FOR SELECT
+    TO authenticated
+    USING (bucket_id = 'enquiry-files');
 
-DROP POLICY IF EXISTS "Allow admin delete enquiry-files" ON storage.objects;
-CREATE POLICY "Allow admin delete enquiry-files"
-  ON storage.objects
-  FOR DELETE
-  TO authenticated
-  USING (bucket_id = 'enquiry-files');
+  DROP POLICY IF EXISTS "Allow admin delete enquiry-files" ON storage.objects;
+  CREATE POLICY "Allow admin delete enquiry-files"
+    ON storage.objects
+    FOR DELETE
+    TO authenticated
+    USING (bucket_id = 'enquiry-files');
+EXCEPTION
+  WHEN insufficient_privilege THEN
+    RAISE NOTICE 'Skipped storage.objects SQL policy (add policy in Storage -> Policies UI if needed).';
+END $$;
 
 
 -- 7. UPLOADED FILES METADATA TABLE (Linked to project_enquiries & enquiry-files bucket)
