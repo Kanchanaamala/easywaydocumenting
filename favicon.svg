@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
-  <rect width="48" height="48" rx="12" fill="#17283C"/>
-  <path d="M12 10C12 7.79086 13.7909 6 16 6H28L36 14V38C36 40.2091 34.2091 42 32 42H16C13.7909 42 12 40.2091 12 38V10Z" fill="#1E3652"/>
-  <path d="M28 6V14H36L28 6Z" fill="#20B6A3"/>
-  <!-- Stylized E integrated into the document page lines -->
-  <path d="M18 19H30C30.8284 19 31.5 19.6716 31.5 20.5C31.5 21.3284 30.8284 22 30 22H21.5V23.5H28C28.8284 23.5 29.5 24.1716 29.5 25C29.5 25.8284 28.8284 26.5 28 26.5H21.5V28H30C30.8284 28 31.5 28.6716 31.5 29.5C31.5 30.3284 30.8284 31 30 31H18V19Z" fill="#20B6A3"/>
-  <circle cx="30" cy="36" r="2.5" fill="#F2A65A"/>
-</svg>
