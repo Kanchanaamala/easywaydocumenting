@@ -255,6 +255,28 @@ CREATE POLICY "Allow admin read delete uploaded_files"
   WITH CHECK (true);
 
 
+-- 7B. TABLE-LEVEL GRANT PRIVILEGES (RLS above enforces row-level security)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+
+GRANT INSERT ON public.project_enquiries TO anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.project_enquiries TO authenticated;
+
+GRANT INSERT ON public.uploaded_files TO anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.uploaded_files TO authenticated;
+
+GRANT SELECT, INSERT ON public.customer_feedback TO anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.customer_feedback TO authenticated;
+
+GRANT INSERT ON public.contact_messages TO anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.contact_messages TO authenticated;
+
+GRANT SELECT ON public.dynamic_config TO anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.dynamic_config TO authenticated;
+
+GRANT INSERT ON public.page_views TO anon;
+GRANT SELECT, INSERT ON public.page_views TO authenticated;
+
+
 -- 8. ENABLE REALTIME LIVE SYNC (Must run after all tables above exist)
 DO $$
 DECLARE
