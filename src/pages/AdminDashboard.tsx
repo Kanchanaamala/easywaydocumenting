@@ -41,6 +41,7 @@ import {
 } from '../lib/dynamicConfig';
 import { generateAdminReplyMessage, type AdminWhatsAppTemplateType } from '../lib/whatsapp';
 import type { ServiceItem } from '../data/servicesData';
+import setupSqlScript from '../../supabase_setup.sql?raw';
 import {
   ShieldCheck,
   Search,
@@ -86,6 +87,8 @@ import {
   Settings,
   MessageCircle,
   Pencil,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
@@ -102,6 +105,26 @@ export const AdminDashboard: React.FC = () => {
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
+  const [copiedSql, setCopiedSql] = useState<boolean>(false);
+
+  const supabaseProjectRef = useMemo(() => {
+    try {
+      const url = (import.meta.env.VITE_SUPABASE_URL || '').trim();
+      return url ? new URL(url).hostname.split('.')[0] : '';
+    } catch {
+      return '';
+    }
+  }, []);
+
+  const handleCopySetupSql = async () => {
+    try {
+      await navigator.clipboard.writeText(setupSqlScript);
+      setCopiedSql(true);
+      setTimeout(() => setCopiedSql(false), 3000);
+    } catch {
+      alert('Could not copy automatically. Please copy from supabase_setup.sql.');
+    }
+  };
 
   // Active Tab: enquiries | analytics | feedback | messages | config
   const [activeTab, setActiveTab] = useState<'enquiries' | 'analytics' | 'feedback' | 'messages' | 'config'>('enquiries');
@@ -1087,12 +1110,44 @@ export const AdminDashboard: React.FC = () => {
       {/* Main Container */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
         {dataError && (
-          <div className="bg-rose-50 border border-rose-200 text-rose-800 px-5 py-4 rounded-2xl flex items-start gap-3 text-xs">
-            <AlertCircle className="w-5 h-5 shrink-0 text-rose-600 mt-0.5" />
-            <div>
-              <strong className="block font-bold">Database Sync Issue</strong>
-              <span>{dataError}</span>
+          <div className="bg-rose-50 border border-rose-200 text-rose-900 px-5 py-4 rounded-2xl space-y-3 text-xs shadow-sm">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 shrink-0 text-rose-600 mt-0.5" />
+              <div className="flex-1 space-y-1">
+                <strong className="block font-bold text-sm">Database Sync Issue</strong>
+                <span className="block">{dataError}</span>
+                {(dataError.includes('Could not find the table') || dataError.includes('schema cache')) && (
+                  <p className="text-rose-800/90 pt-1">
+                    One-time setup needed: copy the SQL script below, paste it into your Supabase SQL Editor, click <strong>Run</strong>, and then click <strong>Refresh</strong> above.
+                  </p>
+                )}
+              </div>
             </div>
+
+            {(dataError.includes('Could not find the table') || dataError.includes('schema cache')) && (
+              <div className="flex flex-wrap items-center gap-2.5 pl-8">
+                <button
+                  type="button"
+                  onClick={handleCopySetupSql}
+                  className="inline-flex items-center gap-1.5 bg-[#17283C] hover:bg-[#20B6A3] text-white font-bold px-4 py-2 rounded-xl transition-colors shadow-xs"
+                >
+                  {copiedSql ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedSql ? 'Copied Setup SQL!' : '1. Copy Complete Setup SQL'}</span>
+                </button>
+
+                {supabaseProjectRef && (
+                  <a
+                    href={`https://supabase.com/dashboard/project/${supabaseProjectRef}/sql/new`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 bg-white hover:bg-rose-100 text-[#17283C] border border-rose-300 font-bold px-4 py-2 rounded-xl transition-colors"
+                  >
+                    <span>2. Open Supabase SQL Editor</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         )}
         
