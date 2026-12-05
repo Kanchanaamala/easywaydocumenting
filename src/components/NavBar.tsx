@@ -36,16 +36,16 @@ export const NavBar: React.FC = () => {
 
   return (
     <header
-      className={`sticky top-0 z-50 w-full transition-all duration-300 ${
+      className={`sticky top-0 z-50 w-full transition-all duration-300 border-b border-gray-200/80 ${
         isScrolled
-          ? 'bg-[#17283C]/95 backdrop-blur-md shadow-lg shadow-black/10 py-3'
-          : 'bg-[#17283C] py-4'
+          ? 'bg-white/95 backdrop-blur-md shadow-md shadow-black/5 py-3'
+          : 'bg-white py-3.5'
       }`}
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between">
           {/* Logo */}
-          <Logo variant="light" size="md" />
+          <Logo variant="dark" size="md" />
 
           {/* Desktop Navigation */}
           <nav className="hidden md:flex items-center gap-2 lg:gap-4">
@@ -57,8 +57,8 @@ export const NavBar: React.FC = () => {
                   to={link.path}
                   className={`px-3.5 py-2 rounded-xl text-sm font-semibold transition-all duration-200 ${
                     active
-                      ? 'text-[#20B6A3] bg-white/10 shadow-inner'
-                      : 'text-gray-200 hover:text-white hover:bg-white/5'
+                      ? 'text-[#20B6A3] bg-[#20B6A3]/10'
+                      : 'text-[#17283C] hover:text-[#20B6A3] hover:bg-[#17283C]/5'
                   }`}
                 >
                   {link.name}
@@ -90,7 +90,7 @@ export const NavBar: React.FC = () => {
             <button
               onClick={() => setIsOpen(!isOpen)}
               type="button"
-              className="p-2 rounded-lg text-gray-200 hover:text-white hover:bg-white/10 focus:outline-none transition-colors"
+              className="p-2 rounded-lg text-[#17283C] hover:bg-gray-100 focus:outline-none transition-colors"
               aria-label="Toggle Navigation Menu"
             >
               {isOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
@@ -101,7 +101,7 @@ export const NavBar: React.FC = () => {
 
       {/* Mobile Drawer Menu */}
       {isOpen && (
-        <div className="md:hidden bg-[#17283C] border-t border-white/10 px-4 pt-4 pb-6 space-y-2 shadow-2xl animate-in slide-in-from-top-2 duration-200">
+        <div className="md:hidden bg-white border-t border-gray-100 px-4 pt-4 pb-6 space-y-2 shadow-2xl animate-in slide-in-from-top-2 duration-200">
           {navLinks.map((link) => {
             const active = isActive(link.path);
             return (
@@ -111,14 +111,14 @@ export const NavBar: React.FC = () => {
                 className={`block px-4 py-3 rounded-xl text-base font-semibold transition-colors ${
                   active
                     ? 'bg-[#20B6A3] text-white font-bold'
-                    : 'text-gray-200 hover:bg-white/10 hover:text-white'
+                    : 'text-[#17283C] hover:bg-gray-50 hover:text-[#20B6A3]'
                 }`}
               >
                 {link.name}
               </Link>
             );
           })}
-          <div className="pt-3 border-t border-white/10 flex items-center justify-between px-2 text-xs text-gray-400">
+          <div className="pt-3 border-t border-gray-100 flex items-center justify-between px-2 text-xs text-[#5C6E82]">
             <span>Easy Way Documenting</span>
             <a href="https://wa.me/919884215538" target="_blank" rel="noreferrer" className="text-[#20B6A3] font-semibold hover:underline">
               WhatsApp: 98842 15538

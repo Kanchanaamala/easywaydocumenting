@@ -1052,23 +1052,23 @@ export const AdminDashboard: React.FC = () => {
   return (
     <div className="space-y-8 pb-24">
       {/* Admin Top Navigation Bar */}
-      <section className="bg-[#17283C] text-white py-8">
+      <section className="bg-white border-b border-gray-200 text-[#17283C] py-6 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <img
               src="/logo.png"
               alt="Easy Way Documenting Logo"
-              className="h-11 w-auto object-contain drop-shadow"
+              className="h-11 w-auto object-contain drop-shadow-xs"
             />
             <div>
-              <h1 className="text-xl sm:text-2xl font-bold font-['Poppins',sans-serif] flex items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold font-['Poppins',sans-serif] flex items-center gap-2 text-[#17283C]">
                 <span>Operations &amp; Analytics Dashboard</span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-2 py-0.5 rounded-full">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                   Live Sync
                 </span>
               </h1>
-              <span className="text-xs text-gray-300">
+              <span className="text-xs text-[#5C6E82]">
                 {signedInAdminEmail ? `${signedInAdminEmail} • ` : ''}
                 {visitorStats.totalPageViews} Visits • {enquiries.length} Enquiries Recorded
               </span>
@@ -1080,7 +1080,7 @@ export const AdminDashboard: React.FC = () => {
             <button
               onClick={reloadData}
               disabled={isLoadingData}
-              className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-60"
+              className="px-3.5 py-2 rounded-xl bg-[#F7F5F0] hover:bg-gray-200 text-[#17283C] border border-gray-200 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-60"
               title="Reload latest records from Supabase"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoadingData ? 'animate-spin' : ''}`} />
@@ -1098,7 +1098,7 @@ export const AdminDashboard: React.FC = () => {
 
             <button
               onClick={handleLogout}
-              className="px-3 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white text-xs font-semibold flex items-center gap-1 transition-colors"
+              className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 text-xs font-semibold flex items-center gap-1 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Logout</span>

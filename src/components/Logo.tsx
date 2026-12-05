@@ -31,7 +31,11 @@ export const Logo: React.FC<LogoProps> = ({
   return (
     <Link to="/" className={`inline-flex items-center gap-3 group focus:outline-none ${className}`}>
       {/* Official Easy Way Documenting (EW) Monogram Logo */}
-      <div className="relative flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform duration-300">
+      <div
+        className={`relative flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform duration-300 ${
+          isLight ? 'bg-white px-2.5 py-1.5 rounded-xl shadow-sm' : ''
+        }`}
+      >
         <img
           src="/logo.png"
           alt="Easy Way Documenting Logo"
