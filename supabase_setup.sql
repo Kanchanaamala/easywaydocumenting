@@ -64,25 +64,6 @@ CREATE POLICY "Allow admin delete project_enquiries"
   TO authenticated
   USING (true);
 
--- Enable Realtime updates so new customer submissions & admin edits sync live
-DO $$
-DECLARE
-  tbl TEXT;
-BEGIN
-  FOREACH tbl IN ARRAY ARRAY['project_enquiries', 'customer_feedback', 'contact_messages', 'dynamic_config']
-  LOOP
-    IF NOT EXISTS (
-      SELECT 1
-      FROM pg_publication_tables
-      WHERE pubname = 'supabase_realtime'
-        AND schemaname = 'public'
-        AND tablename = tbl
-    ) THEN
-      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', tbl);
-    END IF;
-  END LOOP;
-END $$;
-
 
 -- 2. CUSTOMER FEEDBACK & TESTIMONIALS TABLE
 CREATE TABLE IF NOT EXISTS public.customer_feedback (
@@ -272,3 +253,23 @@ CREATE POLICY "Allow admin read delete uploaded_files"
   TO authenticated
   USING (true)
   WITH CHECK (true);
+
+
+-- 8. ENABLE REALTIME LIVE SYNC (Must run after all tables above exist)
+DO $$
+DECLARE
+  tbl TEXT;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY['project_enquiries', 'customer_feedback', 'contact_messages', 'dynamic_config']
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1
+      FROM pg_publication_tables
+      WHERE pubname = 'supabase_realtime'
+        AND schemaname = 'public'
+        AND tablename = tbl
+    ) THEN
+      EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', tbl);
+    END IF;
+  END LOOP;
+END $$;
