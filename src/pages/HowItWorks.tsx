@@ -39,7 +39,7 @@ export const HowItWorks: React.FC = () => {
       desc: 'Our technical editing and design team analyzes your requirements, confirms page count and deadlines, and sends a transparent quote via WhatsApp or Email.',
       icon: <CheckCheck className="w-7 h-7 text-[#20B6A3]" />,
       actionText: 'Connect on WhatsApp',
-      actionLink: 'https://wa.me/919884215538',
+      actionLink: 'https://wa.me/918667539573',
       tips: 'We provide immediate acknowledgment within 30–60 minutes and discuss any specific reviewer remarks or formatting constraints.',
     },
     {

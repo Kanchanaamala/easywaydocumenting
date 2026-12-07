@@ -326,6 +326,32 @@ export const deleteProjectEnquiry = async (
   return { ok: true };
 };
 
+export const deleteSingleEnquiryFile = async (
+  enquiry: ProjectEnquiry,
+  fileToRemove: UploadedFileRecord
+): Promise<{ ok: boolean; updatedFiles: UploadedFileRecord[]; error?: string }> => {
+  if (!isSupabaseConfigured) {
+    return { ok: false, updatedFiles: enquiry.files, error: 'Supabase is not configured.' };
+  }
+
+  if (fileToRemove.storagePath) {
+    await supabase.storage.from(ENQUIRY_FILES_BUCKET).remove([fileToRemove.storagePath]);
+  }
+
+  await supabase.from('uploaded_files').delete().eq('id', fileToRemove.id);
+
+  const updatedFiles = enquiry.files.filter((f) => f.id !== fileToRemove.id);
+  const { error } = await supabase
+    .from('project_enquiries')
+    .update({ files: updatedFiles })
+    .eq('id', enquiry.id);
+
+  if (error) {
+    return { ok: false, updatedFiles: enquiry.files, error: error.message };
+  }
+  return { ok: true, updatedFiles };
+};
+
 /**
  * Securely download a private file directly via Supabase authenticated Blob download
  * (with temporary Signed URL fallback) so browsers save the exact file without popup blocks.

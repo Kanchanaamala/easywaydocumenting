@@ -190,3 +190,12 @@ export const getVisitorAnalyticsSummary = async (): Promise<VisitorAnalyticsSumm
     return getEmptyAnalyticsSummary();
   }
 };
+
+export const clearAllPageViews = async (): Promise<{ ok: boolean; error?: string }> => {
+  if (!isSupabaseConfigured) return { ok: false, error: 'Supabase is not configured.' };
+  const { error } = await supabase.from('page_views').delete().neq('id', '');
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
+};

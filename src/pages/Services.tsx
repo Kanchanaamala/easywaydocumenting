@@ -322,7 +322,7 @@ export const Services: React.FC = () => {
               Multi-Service Form
             </Link>
             <a
-              href="https://wa.me/919884215538"
+              href="https://wa.me/918667539573"
               target="_blank"
               rel="noopener noreferrer"
               className="bg-[#20B6A3] active:scale-95 text-white text-xs font-semibold px-5 py-3 rounded-xl transition-colors"

@@ -135,7 +135,7 @@ export const About: React.FC = () => {
               Submit Project
             </Link>
             <a
-              href="https://wa.me/919884215538"
+              href="https://wa.me/918667539573"
               target="_blank"
               rel="noopener noreferrer"
               className="bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-semibold px-5 py-3 rounded-xl transition-all"

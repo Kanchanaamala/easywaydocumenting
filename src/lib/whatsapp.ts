@@ -1,10 +1,18 @@
 /**
  * Easy Way Documenting (EWD) - WhatsApp Direct Notification Utility
- * Official Phone: +91 98842 15538
+ * Default Submission Notification Number: +91 86675 39573
  */
 
-export const EWD_WHATSAPP_NUMBER = '919884215538';
-export const EWD_DISPLAY_PHONE = '+91 98842 15538';
+export const EWD_WHATSAPP_NUMBER = '918667539573';
+export const EWD_DISPLAY_PHONE = '+91 86675 39573';
+export const EWD_ADMIN_EMAIL = 'easywaydocumenting@gmail.com';
+
+export interface NotificationFileSummary {
+  fileName: string;
+  fileSize: number;
+  fileCategory: string;
+  storagePath?: string;
+}
 
 export interface WhatsAppNotificationPayload {
   enquiryId: string;
@@ -23,17 +31,30 @@ export interface WhatsAppNotificationPayload {
   numberOfPages?: string;
   referenceLinks?: string;
   filesCount: number;
+  files?: NotificationFileSummary[];
+  adminLink?: string;
   requirements: string;
   additionalInstructions?: string;
 }
 
 /**
- * Generates formatted WhatsApp notification message sent to EWD Admin
+ * Generates formatted WhatsApp notification message sent to EWD Admin (8667539573)
  */
 export const generateEnquiryWhatsAppMessage = (data: WhatsAppNotificationPayload): string => {
-  const servicesList = data.selectedServices.length > 0 
-    ? data.selectedServices.map(s => `  • ${s}`).join('\n')
-    : '  • Custom Documentation Service';
+  const servicesList =
+    data.selectedServices.length > 0
+      ? data.selectedServices.map((s) => `  • ${s}`).join('\n')
+      : '  • Custom Documentation Service';
+
+  const fileDetailsList =
+    data.files && data.files.length > 0
+      ? data.files
+          .map(
+            (f, idx) =>
+              `  ${idx + 1}. ${f.fileName} (${(f.fileSize / 1024).toFixed(1)} KB • ${f.fileCategory.replace('_', ' ')})`
+          )
+          .join('\n')
+      : '  • No direct files uploaded';
 
   const lines = [
     `✨ *NEW PROJECT ENQUIRY — EASY WAY DOCUMENTING* ✨`,
@@ -55,25 +76,33 @@ export const generateEnquiryWhatsAppMessage = (data: WhatsAppNotificationPayload
     `📅 *Target Delivery:* ${data.expectedDelivery}`,
     data.numberOfPages ? `📄 *Volume / Pages:* ${data.numberOfPages}` : null,
     data.budget ? `💰 *Budget:* ${data.budget}` : null,
-    `📂 *Attachments:* ${data.filesCount} file(s) attached`,
+    ``,
+    `📂 *Uploaded Files (${data.filesCount}):*`,
+    fileDetailsList,
     data.referenceLinks ? `🔗 *Drive/Cloud Link:* ${data.referenceLinks}` : null,
     ``,
     `💬 *Requirements & Brief:*`,
     `"${data.requirements.trim()}"`,
     data.additionalInstructions ? `\n📌 *Extra Notes:* ${data.additionalInstructions.trim()}` : null,
+    data.adminLink ? `\n🔐 *Download Files in Admin Panel:*\n${data.adminLink}` : null,
     `━━━━━━━━━━━━━━━━━━━━━━━━━`,
     `⚡ *Submitted via Easy Way Documenting Web Portal*`,
   ];
 
-  return lines.filter(line => line !== null).join('\n');
+  return lines.filter((line) => line !== null).join('\n');
 };
 
 /**
- * Builds direct WhatsApp URL
+ * Builds direct WhatsApp URL ensuring country code if 10-digit Indian number
  */
+export const normalizeWhatsAppPhone = (phone: string): string => {
+  const digits = phone.replace(/[^0-9]/g, '');
+  if (digits.length === 10) return `91${digits}`;
+  return digits;
+};
+
 export const buildWhatsAppUrl = (phone: string, message: string): string => {
-  // Strip non-digit characters except leading
-  const cleanPhone = phone.replace(/[^0-9]/g, '');
+  const cleanPhone = normalizeWhatsAppPhone(phone);
   const encoded = encodeURIComponent(message);
   return `https://wa.me/${cleanPhone}?text=${encoded}`;
 };
@@ -81,11 +110,11 @@ export const buildWhatsAppUrl = (phone: string, message: string): string => {
 /**
  * Pre-formatted templates for Admin replying to Client via WhatsApp
  */
-export type AdminWhatsAppTemplateType = 
-  | 'quotation' 
-  | 'confirmation' 
-  | 'in_progress' 
-  | 'needs_info' 
+export type AdminWhatsAppTemplateType =
+  | 'quotation'
+  | 'confirmation'
+  | 'in_progress'
+  | 'needs_info'
   | 'completed';
 
 export const generateAdminReplyMessage = (
@@ -104,13 +133,17 @@ export const generateAdminReplyMessage = (
         `We have reviewed your project enquiry *${enquiryId}* for:`,
         `📄 *"${projectTitle}"*`,
         ``,
-        extra?.quotationAmount ? `💰 *Estimated Quotation:* ₹${extra.quotationAmount}` : `💰 We have prepared your customized quotation.`,
+        extra?.quotationAmount
+          ? `💰 *Estimated Quotation:* ₹${extra.quotationAmount}`
+          : `💰 We have prepared your customized quotation.`,
         extra?.notes ? `📌 *Notes:* ${extra.notes}` : '',
         ``,
         `Shall we proceed with allocating our senior documentation specialist? Let us know your confirmation.`,
         ``,
-        `Best regards,\n*Easy Way Documenting Team*\n📞 98842 15538`,
-      ].filter(Boolean).join('\n');
+        `Best regards,\n*Easy Way Documenting Team*\n📞 86675 39573`,
+      ]
+        .filter(Boolean)
+        .join('\n');
 
     case 'confirmation':
       return [
@@ -132,7 +165,9 @@ export const generateAdminReplyMessage = (
         ``,
         `Everything is on track for your requested delivery.`,
         `Warm regards,\n*Easy Way Documenting Team*`,
-      ].filter(Boolean).join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
 
     case 'needs_info':
       return [
@@ -143,7 +178,9 @@ export const generateAdminReplyMessage = (
         ``,
         `Could you please share the details here on WhatsApp?`,
         `Thank you!\n*Easy Way Documenting Team*`,
-      ].filter(Boolean).join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
 
     case 'completed':
       return [
@@ -158,35 +195,5 @@ export const generateAdminReplyMessage = (
 
     default:
       return `Hello ${clientName}, regarding your Easy Way Documenting enquiry ${enquiryId}:`;
-  }
-};
-
-/**
- * Optional Automated Webhook Dispatcher
- * If an admin configures a WhatsApp Webhook (e.g. CallMeBot, Twilio, or Meta Cloud API),
- * this sends an automated background ping to the admin.
- */
-export const sendWhatsAppWebhookNotification = async (
-  payload: WhatsAppNotificationPayload
-): Promise<boolean> => {
-  try {
-    const webhookUrl = (import.meta as any).env?.VITE_WHATSAPP_WEBHOOK_URL;
-    if (!webhookUrl) return false;
-
-    const message = generateEnquiryWhatsAppMessage(payload);
-
-    await fetch(webhookUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        to: EWD_WHATSAPP_NUMBER,
-        message,
-        payload,
-      }),
-    });
-    return true;
-  } catch (err) {
-    console.warn('WhatsApp webhook background alert failed:', err);
-    return false;
   }
 };

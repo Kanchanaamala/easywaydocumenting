@@ -16,10 +16,13 @@ import confetti from 'canvas-confetti';
 import {
   generateEnquiryWhatsAppMessage,
   buildWhatsAppUrl,
-  sendWhatsAppWebhookNotification,
+  normalizeWhatsAppPhone,
   EWD_WHATSAPP_NUMBER,
   EWD_DISPLAY_PHONE,
+  EWD_ADMIN_EMAIL,
+  type NotificationFileSummary,
 } from '../lib/whatsapp';
+import { dispatchSubmissionNotifications } from '../lib/notifications';
 import {
   Upload,
   FileText,
@@ -37,7 +40,9 @@ import {
   MessageCircle,
   Check,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Mail,
+  ShieldCheck
 } from 'lucide-react';
 
 interface StagedFile {
@@ -104,12 +109,25 @@ export const Submit: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState('');
   const [copiedId, setCopiedId] = useState(false);
 
-  // WhatsApp Direct Notification States
+  // WhatsApp & Email Notification States
   const [autoOpenWhatsApp, setAutoOpenWhatsApp] = useState(true);
   const [generatedWhatsAppUrl, setGeneratedWhatsAppUrl] = useState('');
   const [whatsAppMsgText, setWhatsAppMsgText] = useState('');
   const [copiedWhatsAppMsg, setCopiedWhatsAppMsg] = useState(false);
   const [showMsgPreview, setShowMsgPreview] = useState(false);
+  const [notificationEmail, setNotificationEmail] = useState<string>(
+    defaults.notificationSettings?.email || EWD_ADMIN_EMAIL
+  );
+  const [notificationWhatsApp, setNotificationWhatsApp] = useState<string>(
+    defaults.notificationSettings?.whatsappNumber || EWD_WHATSAPP_NUMBER
+  );
+  const [emailSentStatus, setEmailSentStatus] = useState<'idle' | 'sending' | 'sent' | 'fallback'>('idle');
+  const [whatsappApiSent, setWhatsappApiSent] = useState(false);
+
+  const activeWhatsAppDisplay =
+    normalizeWhatsAppPhone(notificationWhatsApp) === EWD_WHATSAPP_NUMBER
+      ? EWD_DISPLAY_PHONE
+      : `+${normalizeWhatsAppPhone(notificationWhatsApp)}`;
 
   // Load live dynamic options from Supabase (and stay synced with Admin edits)
   useEffect(() => {
@@ -119,6 +137,12 @@ export const Submit: React.FC = () => {
       setFormattingStyles(cfg.formattingStyles);
       setOutputFormats(cfg.outputFormats);
       setReferralSources(cfg.referralSources);
+      if (cfg.notificationSettings?.email) {
+        setNotificationEmail(cfg.notificationSettings.email);
+      }
+      if (cfg.notificationSettings?.whatsappNumber) {
+        setNotificationWhatsApp(cfg.notificationSettings.whatsappNumber);
+      }
       if (cfg.customerTypes.length > 0) setCustomerType((prev) => (cfg.customerTypes.includes(prev) ? prev : cfg.customerTypes[0]));
       if (cfg.formattingStyles.length > 0) setFormattingStyle((prev) => (cfg.formattingStyles.includes(prev) ? prev : cfg.formattingStyles[0]));
       if (cfg.outputFormats.length > 0) setPreferredOutputFormat((prev) => (cfg.outputFormats.includes(prev) ? prev : cfg.outputFormats[0]));
@@ -214,6 +238,11 @@ export const Submit: React.FC = () => {
     else return (bytes / 1048576).toFixed(1) + ' MB';
   };
 
+  const failValidation = (message: string) => {
+    setErrorMessage(message);
+    window.scrollTo({ top: 180, behavior: 'smooth' });
+  };
+
   // Form submission handler
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -221,31 +250,31 @@ export const Submit: React.FC = () => {
 
     // Validation checks
     if (!fullName.trim()) {
-      setErrorMessage('Please enter your full name in Section A.');
+      failValidation('Please enter your full name in Section A.');
       return;
     }
     if (!email.trim() || !email.includes('@')) {
-      setErrorMessage('Please provide a valid email address in Section A.');
+      failValidation('Please provide a valid email address in Section A.');
       return;
     }
     if (!phone.trim()) {
-      setErrorMessage('Please enter your WhatsApp / Mobile number in Section A.');
+      failValidation('Please enter your WhatsApp / Mobile number in Section A.');
       return;
     }
     if (selectedServices.length === 0) {
-      setErrorMessage('Please select at least one service in Section B.');
+      failValidation('Please select at least one service in Section B.');
       return;
     }
     if (!projectTitle.trim()) {
-      setErrorMessage('Please provide your Project or Document Title in Section C.');
+      failValidation('Please provide your Project or Document Title in Section C.');
       return;
     }
     if (!requirements.trim()) {
-      setErrorMessage('Please describe your requirements in Section C.');
+      failValidation('Please describe your requirements in Section C.');
       return;
     }
     if (!agreedToTerms) {
-      setErrorMessage('Please accept the confirmation checkbox before submitting.');
+      failValidation('Please accept the confirmation checkbox before submitting.');
       return;
     }
 
@@ -304,8 +333,21 @@ export const Submit: React.FC = () => {
       if (result.success && result.enquiryId) {
         setGeneratedEnquiryId(result.enquiryId);
         setSubmissionSuccess(true);
+        setEmailSentStatus('sending');
+        setWhatsappApiSent(false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
 
-        // Build WhatsApp Direct Notification
+        const targetWhatsApp = normalizeWhatsAppPhone(notificationWhatsApp || EWD_WHATSAPP_NUMBER);
+        const targetEmail = (notificationEmail || EWD_ADMIN_EMAIL).trim() || EWD_ADMIN_EMAIL;
+        const adminLink = `${window.location.origin}/admin?enquiry=${result.enquiryId}`;
+        const fileSummaries: NotificationFileSummary[] = uploadedRecords.map((f) => ({
+          fileName: f.fileName,
+          fileSize: f.fileSize,
+          fileCategory: f.fileCategory,
+          storagePath: f.storagePath,
+        }));
+
+        // Build WhatsApp & Email Notification Payload (with uploaded files + admin deep-link)
         const waPayload = {
           enquiryId: result.enquiryId,
           customerName: fullName,
@@ -323,12 +365,14 @@ export const Submit: React.FC = () => {
           numberOfPages: numberOfPages || undefined,
           referenceLinks: referenceLinks || undefined,
           filesCount: stagedFiles.length,
+          files: fileSummaries,
+          adminLink,
           requirements,
           additionalInstructions: additionalInstructions || undefined,
         };
 
         const waText = generateEnquiryWhatsAppMessage(waPayload);
-        const waUrl = buildWhatsAppUrl(EWD_WHATSAPP_NUMBER, waText);
+        const waUrl = buildWhatsAppUrl(targetWhatsApp, waText);
         setWhatsAppMsgText(waText);
         setGeneratedWhatsAppUrl(waUrl);
 
@@ -340,20 +384,26 @@ export const Submit: React.FC = () => {
           colors: ['#20B6A3', '#17283C', '#25D366'],
         });
 
-        // Fire asynchronous background webhook alert if enabled
-        sendWhatsAppWebhookNotification(waPayload);
+        // Dispatch direct Email & background API WhatsApp notification
+        dispatchSubmissionNotifications(waPayload, {
+          targetEmail,
+          targetWhatsApp,
+        }).then((status) => {
+          setEmailSentStatus(status.emailSent ? 'sent' : 'fallback');
+          setWhatsappApiSent(status.whatsappApiSent);
+        });
 
-        // Auto-launch WhatsApp Web/App if user selected instant alert
+        // Auto-launch WhatsApp Web/App with all details pre-filled
         if (autoOpenWhatsApp) {
           setTimeout(() => {
             window.open(waUrl, '_blank');
           }, 600);
         }
       } else {
-        setErrorMessage(result.error || 'Failed to submit enquiry. Please try again.');
+        failValidation(result.error || 'Failed to submit enquiry. Please try again.');
       }
     } catch (err: any) {
-      setErrorMessage(err.message || 'An unexpected error occurred.');
+      failValidation(err.message || 'An unexpected error occurred.');
     } finally {
       setIsSubmitting(false);
     }
@@ -374,6 +424,24 @@ export const Submit: React.FC = () => {
       setTimeout(() => setCopiedWhatsAppMsg(false), 2500);
     }
   };
+
+  const progressSteps = [
+    { id: 'A', label: 'Contact Info', done: Boolean(fullName.trim() && email.includes('@') && phone.trim()) },
+    { id: 'B', label: 'Services', done: selectedServices.length > 0 },
+    { id: 'C', label: 'Requirements', done: Boolean(projectTitle.trim() && requirements.trim()) },
+    { id: 'D', label: stagedFiles.length > 0 ? `Files (${stagedFiles.length})` : 'Files (Optional)', done: stagedFiles.length > 0 || Boolean(referenceLinks.trim()) },
+    { id: 'E', label: 'Confirm', done: agreedToTerms },
+  ];
+
+  const completedRequiredCount =
+    (progressSteps[0].done ? 1 : 0) +
+    (progressSteps[1].done ? 1 : 0) +
+    (progressSteps[2].done ? 1 : 0) +
+    (progressSteps[4].done ? 1 : 0);
+
+  const backupMailtoHref = `mailto:${encodeURIComponent(notificationEmail || EWD_ADMIN_EMAIL)}?subject=${encodeURIComponent(
+    `New Enquiry ${generatedEnquiryId}: ${projectTitle}`
+  )}&body=${encodeURIComponent(whatsAppMsgText)}`;
 
   return (
     <div className="space-y-12 pb-24">
@@ -437,6 +505,42 @@ export const Submit: React.FC = () => {
               )}
             </div>
 
+            {/* Live Notification & Cloud Status Pills */}
+            <div className="flex flex-wrap items-center justify-center gap-2.5 max-w-xl mx-auto">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Saved in Cloud DB</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">
+                <FileCheck className="w-3.5 h-3.5" />
+                <span>{stagedFiles.length} File(s) Uploaded</span>
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border ${
+                  emailSentStatus === 'sent'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : emailSentStatus === 'sending'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : 'bg-blue-50 text-blue-700 border-blue-200'
+                }`}
+              >
+                <Mail className="w-3.5 h-3.5" />
+                <span>
+                  {emailSentStatus === 'sent'
+                    ? `Email Sent to ${notificationEmail}`
+                    : emailSentStatus === 'sending'
+                    ? `Sending Email to ${notificationEmail}...`
+                    : `Email Backup Ready (${notificationEmail})`}
+                </span>
+              </span>
+              {whatsappApiSent && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>WhatsApp API Alert Sent</span>
+                </span>
+              )}
+            </div>
+
             {/* Summary Details */}
             <div className="text-left bg-gray-50 rounded-2xl p-6 border border-gray-100 max-w-md mx-auto space-y-2 text-xs">
               <div className="flex justify-between border-b border-gray-200/60 pb-2">
@@ -457,11 +561,11 @@ export const Submit: React.FC = () => {
               </div>
             </div>
 
-            {/* DIRECT WHATSAPP NOTIFICATION DESK */}
+            {/* DIRECT WHATSAPP & EMAIL NOTIFICATION DESK */}
             <div className="bg-gradient-to-br from-[#128C7E]/10 via-[#25D366]/10 to-[#128C7E]/5 rounded-3xl p-6 sm:p-8 border-2 border-[#25D366]/40 max-w-xl mx-auto space-y-4 text-center">
               <div className="inline-flex items-center gap-2 bg-[#25D366] text-white px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider shadow-sm">
                 <MessageCircle className="w-3.5 h-3.5 fill-current" />
-                <span>Direct WhatsApp Notification Desk</span>
+                <span>Direct WhatsApp &amp; Email Notification Desk</span>
               </div>
 
               <div className="space-y-1">
@@ -469,11 +573,11 @@ export const Submit: React.FC = () => {
                   Send Your Project Directly to WhatsApp
                 </h3>
                 <p className="text-xs text-[#5C6E82] max-w-md mx-auto">
-                  Our official desk (<strong>{EWD_DISPLAY_PHONE}</strong>) is ready to review your project specs, confirm requirements, and prepare your exact quotation.
+                  Our official desk (<strong>{activeWhatsAppDisplay}</strong> &bull; <strong>{notificationEmail}</strong>) receives all your specs and uploaded file details for rapid quotation.
                 </p>
               </div>
 
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+              <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3 pt-2">
                 <a
                   href={generatedWhatsAppUrl}
                   target="_blank"
@@ -481,8 +585,16 @@ export const Submit: React.FC = () => {
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 bg-[#25D366] hover:bg-[#20ba5a] text-white font-extrabold text-sm px-6 py-3.5 rounded-2xl shadow-lg shadow-[#25D366]/30 hover:scale-105 active:scale-95 transition-all"
                 >
                   <MessageCircle className="w-5 h-5 fill-current" />
-                  <span>Send to WhatsApp ({EWD_DISPLAY_PHONE})</span>
+                  <span>Send to WhatsApp ({activeWhatsAppDisplay})</span>
                   <ExternalLink className="w-4 h-4" />
+                </a>
+
+                <a
+                  href={backupMailtoHref}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-[#17283C] hover:bg-[#20B6A3] text-white font-semibold text-xs px-5 py-3.5 rounded-2xl transition-colors shadow-sm"
+                >
+                  <Mail className="w-4 h-4" />
+                  <span>Send via Email App</span>
                 </a>
 
                 <button
@@ -542,10 +654,49 @@ export const Submit: React.FC = () => {
         ) : (
           /* MULTI-SECTION FORM */
           <form onSubmit={handleSubmit} className="space-y-10">
-            
+
+            {/* User-Friendly Step Progress Bar */}
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-100 shadow-sm space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-[#17283C] flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#20B6A3]" />
+                  <span>Quick Project Submission Steps</span>
+                </span>
+                <span className="font-semibold text-[#20B6A3]">
+                  {completedRequiredCount}/4 Required Sections Ready
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-2">
+                {progressSteps.map((step) => (
+                  <div
+                    key={step.id}
+                    className={`rounded-xl px-2 py-2 text-center border transition-all ${
+                      step.done
+                        ? 'bg-[#20B6A3]/10 border-[#20B6A3]/40 text-[#17283C]'
+                        : 'bg-gray-50 border-gray-200/70 text-gray-500'
+                    }`}
+                  >
+                    <div className="flex items-center justify-center gap-1 text-[11px] font-bold">
+                      {step.done ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-[#20B6A3] shrink-0" />
+                      ) : (
+                        <span className="w-4 h-4 rounded-full bg-gray-200 text-[10px] inline-flex items-center justify-center font-bold shrink-0">
+                          {step.id}
+                        </span>
+                      )}
+                      <span className="hidden sm:inline truncate">{step.label}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             {/* Error Banner if any */}
             {errorMessage && (
-              <div className="bg-rose-50 border-2 border-rose-200 text-rose-700 px-5 py-4 rounded-2xl flex items-center gap-3 text-sm animate-in fade-in">
+              <div
+                id="submit-error-banner"
+                className="bg-rose-50 border-2 border-rose-200 text-rose-700 px-5 py-4 rounded-2xl flex items-center gap-3 text-sm animate-in fade-in"
+              >
                 <AlertCircle className="w-5 h-5 shrink-0" />
                 <span>{errorMessage}</span>
               </div>
@@ -1104,7 +1255,7 @@ export const Submit: React.FC = () => {
                 />
               </div>
 
-              {/* WhatsApp Instant Notification Checkbox */}
+              {/* WhatsApp & Email Instant Notification Checkbox */}
               <div className="pt-3 border-t border-gray-100 bg-emerald-50/60 p-4 rounded-2xl border border-emerald-100">
                 <label className="flex items-start gap-3 cursor-pointer">
                   <input
@@ -1116,10 +1267,10 @@ export const Submit: React.FC = () => {
                   <div className="text-xs text-[#17283C] select-none">
                     <span className="font-bold flex items-center gap-1.5 text-emerald-900">
                       <MessageCircle className="w-4 h-4 text-[#25D366] fill-current" />
-                      <span>Instant WhatsApp Alert to Operations Desk ({EWD_DISPLAY_PHONE})</span>
+                      <span>Instant WhatsApp &amp; Email Notification ({activeWhatsAppDisplay})</span>
                     </span>
                     <span className="text-[11px] text-gray-600 block mt-0.5">
-                      Automatically opens WhatsApp with your complete project details pre-formatted for rapid confirmation &amp; quotation.
+                      Automatically emails {notificationEmail} and opens WhatsApp with your complete project specs &amp; uploaded file summary for rapid confirmation.
                     </span>
                   </div>
                 </label>

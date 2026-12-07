@@ -32,7 +32,7 @@ export const Footer: React.FC = () => {
             {/* Social & Messaging Icons */}
             <div className="flex items-center gap-3 pt-2">
               <a
-                href="https://wa.me/919884215538"
+                href="https://wa.me/918667539573"
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Chat on WhatsApp"
@@ -149,22 +149,22 @@ export const Footer: React.FC = () => {
             <ul className="space-y-3 text-sm">
               <li>
                 <a
-                  href="tel:+919884215538"
+                  href="tel:+918667539573"
                   className="flex items-center gap-2.5 text-[#5C6E82] hover:text-[#20B6A3] transition-colors group"
                 >
                   <Phone className="w-4 h-4 text-[#20B6A3] shrink-0" />
-                  <span>98842 15538</span>
+                  <span>86675 39573</span>
                 </a>
               </li>
               <li>
                 <a
-                  href="https://wa.me/919884215538"
+                  href="https://wa.me/918667539573"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-2.5 text-[#5C6E82] hover:text-[#20B6A3] transition-colors"
                 >
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>WhatsApp: 98842 15538</span>
+                  <span>WhatsApp: 86675 39573</span>
                 </a>
               </li>
               <li>

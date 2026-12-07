@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 import {
   getStoredEnquiries,
   getStoredFeedback,
   updateEnquiryStatus,
   deleteProjectEnquiry,
+  deleteSingleEnquiryFile,
   updateFeedbackApproval,
   saveCustomerFeedback,
   deleteCustomerFeedback,
@@ -21,6 +23,7 @@ import {
 import {
   getVisitorAnalyticsSummary,
   getEmptyAnalyticsSummary,
+  clearAllPageViews,
   type VisitorAnalyticsSummary,
 } from '../lib/analytics';
 import {
@@ -37,6 +40,7 @@ import {
   deleteDynamicCustomerType,
   addDynamicReferralSource,
   deleteDynamicReferralSource,
+  saveNotificationSettings,
   resetDynamicConfigToDefaults,
 } from '../lib/dynamicConfig';
 import { generateAdminReplyMessage, type AdminWhatsAppTemplateType } from '../lib/whatsapp';
@@ -89,9 +93,12 @@ import {
   Pencil,
   Copy,
   Check,
+  Bell,
 } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+
   // Supabase Auth State
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
@@ -105,6 +112,8 @@ export const AdminDashboard: React.FC = () => {
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
+  const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
+  const [clearingAnalytics, setClearingAnalytics] = useState<boolean>(false);
   const [copiedSql, setCopiedSql] = useState<boolean>(false);
 
   const supabaseProjectRef = useMemo(() => {
@@ -182,6 +191,11 @@ export const AdminDashboard: React.FC = () => {
   const [newCustomerTypeInput, setNewCustomerTypeInput] = useState('');
   const [newReferralInput, setNewReferralInput] = useState('');
 
+  // Operations Notification Targets State
+  const [notifyEmailInput, setNotifyEmailInput] = useState<string>(defaultCfg.notificationSettings.email);
+  const [notifyWhatsAppInput, setNotifyWhatsAppInput] = useState<string>(defaultCfg.notificationSettings.whatsappNumber);
+  const [savingNotifySettings, setSavingNotifySettings] = useState<boolean>(false);
+
   // New / Edit Service Form State
   const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
   const [newServiceName, setNewServiceName] = useState('');
@@ -231,9 +245,28 @@ export const AdminDashboard: React.FC = () => {
       setOutputFormats(cfg.outputFormats);
       setCustomerTypes(cfg.customerTypes);
       setReferralSources(cfg.referralSources);
+      setNotifyEmailInput(cfg.notificationSettings.email);
+      setNotifyWhatsAppInput(cfg.notificationSettings.whatsappNumber);
     }
     setIsLoadingData(false);
   }, []);
+
+  // Auto-open enquiry details modal if navigated via ?enquiry=EWD-...
+  useEffect(() => {
+    const requestedId = searchParams.get('enquiry')?.trim();
+    if (!isAuthenticated || !requestedId || enquiries.length === 0) return;
+
+    const match = enquiries.find(
+      (enq) => enq.id.toLowerCase() === requestedId.toLowerCase()
+    );
+    if (match) {
+      setActiveTab('enquiries');
+      setSelectedEnquiry(match);
+      const next = new URLSearchParams(searchParams);
+      next.delete('enquiry');
+      setSearchParams(next, { replace: true });
+    }
+  }, [isAuthenticated, enquiries, searchParams, setSearchParams]);
 
   // Check active Supabase Auth session on mount
   useEffect(() => {
@@ -464,6 +497,78 @@ export const AdminDashboard: React.FC = () => {
     if (!ok) {
       alert(`Could not download "${file.fileName}": ${error || 'Access denied'}`);
     }
+  };
+
+  // Delete a single uploaded customer file inside an enquiry
+  const handleDeleteSingleFile = async (enquiry: ProjectEnquiry, file: UploadedFileRecord) => {
+    if (!window.confirm(`Permanently delete file "${file.fileName}" from ${enquiry.id}?`)) return;
+    setDeletingFileId(file.id);
+    const { ok, updatedFiles, error } = await deleteSingleEnquiryFile(enquiry, file);
+    setDeletingFileId(null);
+
+    if (!ok) {
+      showToast(error || `Could not delete "${file.fileName}".`, 'error');
+      return;
+    }
+
+    setEnquiries((prev) =>
+      prev.map((item) => (item.id === enquiry.id ? { ...item, files: updatedFiles } : item))
+    );
+    setSelectedEnquiry((prev) =>
+      prev?.id === enquiry.id ? { ...prev, files: updatedFiles } : prev
+    );
+    showToast(`Deleted "${file.fileName}" from ${enquiry.id}.`, 'info');
+  };
+
+  // Clear website page view analytics logs
+  const handleClearAnalyticsLogs = async () => {
+    if (
+      !window.confirm(
+        'Clear all recorded website traffic page view logs? Enquiries, reviews, and messages will NOT be affected.'
+      )
+    ) {
+      return;
+    }
+    setClearingAnalytics(true);
+    const { ok, error } = await clearAllPageViews();
+    setClearingAnalytics(false);
+    if (!ok) {
+      showToast(error || 'Failed to clear website traffic logs.', 'error');
+      return;
+    }
+    setVisitorStats(getEmptyAnalyticsSummary());
+    showToast('Cleared all website traffic analytics logs.', 'info');
+  };
+
+  // Save Operations Notification Email & WhatsApp Target
+  const handleSaveNotificationSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedEmail = notifyEmailInput.trim();
+    const cleanedPhone = notifyWhatsAppInput.replace(/[^0-9]/g, '');
+
+    if (!cleanedEmail || !cleanedEmail.includes('@')) {
+      showToast('Please enter a valid operations email address.', 'error');
+      return;
+    }
+    if (cleanedPhone.length < 10) {
+      showToast('Please enter a valid WhatsApp number with country code (e.g. 918667539573).', 'error');
+      return;
+    }
+
+    setSavingNotifySettings(true);
+    const res = await saveNotificationSettings({
+      email: cleanedEmail,
+      whatsappNumber: cleanedPhone,
+    });
+    setSavingNotifySettings(false);
+
+    if (!res.success) {
+      showToast(res.error || 'Failed to save notification settings.', 'error');
+      return;
+    }
+    setNotifyEmailInput(res.data.email);
+    setNotifyWhatsAppInput(res.data.whatsappNumber);
+    showToast('Saved notification email & WhatsApp target settings live.');
   };
 
   // Feedback Approval Toggle
@@ -1011,7 +1116,7 @@ export const AdminDashboard: React.FC = () => {
               <input
                 type="email"
                 required
-                placeholder="easywaydocumenting@gmail.com"
+                placeholder="Enter administrator email"
                 value={adminEmail}
                 onChange={(e) => setAdminEmail(e.target.value)}
                 className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm bg-[#F7F5F0]/50"
@@ -1490,9 +1595,21 @@ export const AdminDashboard: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="text-xs text-gray-300 bg-white/10 px-3 py-1.5 rounded-full flex items-center gap-2">
-                  <Activity className="w-3.5 h-3.5 text-[#20B6A3]" />
-                  <span>Tracking active across all pages</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="text-xs text-gray-300 bg-white/10 px-3 py-1.5 rounded-full flex items-center gap-2">
+                    <Activity className="w-3.5 h-3.5 text-[#20B6A3]" />
+                    <span>Tracking active across all pages</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={clearingAnalytics}
+                    onClick={handleClearAnalyticsLogs}
+                    className="text-xs font-semibold text-rose-200 hover:text-white bg-rose-500/20 hover:bg-rose-500/40 border border-rose-400/30 px-3 py-1.5 rounded-full flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                    title="Delete recorded website traffic page views"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{clearingAnalytics ? 'Clearing...' : 'Clear Traffic Logs'}</span>
+                  </button>
                 </div>
               </div>
 
@@ -2342,6 +2459,82 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             {/* ======================================================== */}
+            {/* SECTION 0: SUBMISSION EMAIL & WHATSAPP API NOTIFICATIONS  */}
+            {/* ======================================================== */}
+            <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-gray-100 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-gray-100 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                    <Bell className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold font-['Poppins',sans-serif] text-[#17283C]">
+                      Instant Email &amp; WhatsApp Notification Targets
+                    </h3>
+                    <p className="text-xs text-[#5C6E82]">
+                      Every time a customer submits <code>/submit</code>, full project details and file lists are dispatched automatically to these channels.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-3 py-1 rounded-full self-start">
+                  Auto-Dispatch Active
+                </span>
+              </div>
+
+              <form onSubmit={handleSaveNotificationSettings} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+                <div>
+                  <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                    Operations Alert Email *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={notifyEmailInput}
+                    onChange={(e) => setNotifyEmailInput(e.target.value)}
+                    placeholder="easywaydocumenting@gmail.com"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#20B6A3] bg-[#F7F5F0]/50"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                    Operations WhatsApp Number (with 91) *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={notifyWhatsAppInput}
+                    onChange={(e) => setNotifyWhatsAppInput(e.target.value)}
+                    placeholder="918667539573"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#20B6A3] bg-[#F7F5F0]/50"
+                  />
+                </div>
+
+                <div>
+                  <button
+                    type="submit"
+                    disabled={savingNotifySettings}
+                    className="w-full inline-flex items-center justify-center gap-2 bg-[#17283C] hover:bg-[#20B6A3] text-white text-xs sm:text-sm font-bold px-5 py-2.5 rounded-xl shadow-sm transition-colors disabled:opacity-50"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{savingNotifySettings ? 'Saving...' : 'Save Notification Targets'}</span>
+                  </button>
+                </div>
+              </form>
+
+              <div className="bg-[#F7F5F0] rounded-2xl p-4 border border-gray-200/80 text-xs text-[#263445] space-y-1.5">
+                <div className="font-bold text-[#17283C] flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-[#20B6A3]" />
+                  <span>Server-Side API Connectors (Netlify Functions — No Keys Exposed in Browser)</span>
+                </div>
+                <p className="text-[11px] text-[#5C6E82] leading-relaxed">
+                  Direct FormSubmit Email alerts &amp; pre-filled WhatsApp messages work immediately without keys. To enable 100% silent background WhatsApp &amp; Resend API delivery, add private environment variables in{' '}
+                  <strong>Netlify &rarr; Site configuration &rarr; Environment variables</strong>: <code>CALLMEBOT_API_KEY</code> (free WhatsApp bot API), <code>WHATSAPP_WEBHOOK_URL</code> (Zapier/Make/Cloud API), or <code>RESEND_API_KEY</code>.
+                </p>
+              </div>
+            </div>
+
+            {/* ======================================================== */}
             {/* SECTION 1: FORM DROPDOWNS MANAGER (ADD & DELETE)        */}
             {/* ======================================================== */}
             <div className="space-y-4">
@@ -3092,15 +3285,26 @@ export const AdminDashboard: React.FC = () => {
                           {(file.fileSize / 1024).toFixed(1)} KB • {file.fileCategory.replace('_', ' ')}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        disabled={downloadingFileId === file.id}
-                        onClick={() => handleDownloadFile(file)}
-                        className="inline-flex items-center gap-1 bg-white hover:bg-gray-100 border border-gray-200 px-3 py-1.5 rounded-lg text-xs font-semibold text-[#17283C] transition-colors shrink-0 disabled:opacity-50"
-                      >
-                        <Download className="w-3.5 h-3.5 text-[#20B6A3]" />
-                        <span>{downloadingFileId === file.id ? 'Preparing...' : 'Download'}</span>
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={downloadingFileId === file.id}
+                          onClick={() => handleDownloadFile(file)}
+                          className="inline-flex items-center gap-1 bg-white hover:bg-gray-100 border border-gray-200 px-3 py-1.5 rounded-lg text-xs font-semibold text-[#17283C] transition-colors disabled:opacity-50"
+                        >
+                          <Download className="w-3.5 h-3.5 text-[#20B6A3]" />
+                          <span>{downloadingFileId === file.id ? 'Preparing...' : 'Download'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingFileId === file.id}
+                          onClick={() => handleDeleteSingleFile(selectedEnquiry, file)}
+                          className="inline-flex items-center gap-1 bg-white hover:bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-600 transition-colors disabled:opacity-50"
+                          title={`Delete ${file.fileName}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

@@ -47,7 +47,18 @@ const CONFIG_KEYS = {
   OUTPUT_FORMATS: 'output_formats',
   CUSTOMER_TYPES: 'customer_types',
   REFERRAL_SOURCES: 'referral_sources',
+  NOTIFICATION_SETTINGS: 'notification_settings',
 } as const;
+
+export interface NotificationSettings {
+  email: string;
+  whatsappNumber: string;
+}
+
+export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
+  email: 'easywaydocumenting@gmail.com',
+  whatsappNumber: '918667539573',
+};
 
 export interface DynamicConfigBundle {
   services: ServiceItem[];
@@ -55,6 +66,7 @@ export interface DynamicConfigBundle {
   outputFormats: string[];
   customerTypes: string[];
   referralSources: string[];
+  notificationSettings: NotificationSettings;
 }
 
 export interface ConfigMutationResult<T> {
@@ -69,6 +81,7 @@ export const getDefaultConfigBundle = (): DynamicConfigBundle => ({
   outputFormats: DEFAULT_OUTPUT_FORMATS,
   customerTypes: DEFAULT_CUSTOMER_TYPES,
   referralSources: DEFAULT_REFERRAL_SOURCES,
+  notificationSettings: DEFAULT_NOTIFICATION_SETTINGS,
 });
 
 /**
@@ -105,6 +118,16 @@ export const fetchDynamicConfig = async (): Promise<DynamicConfigBundle> => {
       referralSources: Array.isArray(map.get(CONFIG_KEYS.REFERRAL_SOURCES))
         ? map.get(CONFIG_KEYS.REFERRAL_SOURCES)
         : defaults.referralSources,
+      notificationSettings: map.get(CONFIG_KEYS.NOTIFICATION_SETTINGS)
+        ? {
+            email:
+              map.get(CONFIG_KEYS.NOTIFICATION_SETTINGS)?.email ||
+              defaults.notificationSettings.email,
+            whatsappNumber:
+              map.get(CONFIG_KEYS.NOTIFICATION_SETTINGS)?.whatsappNumber ||
+              defaults.notificationSettings.whatsappNumber,
+          }
+        : defaults.notificationSettings,
     };
   } catch (err) {
     console.warn('Could not fetch dynamic config, using defaults:', err);
@@ -258,6 +281,17 @@ export const addDynamicReferralSource = (list: string[], source: string) =>
 export const deleteDynamicReferralSource = (list: string[], source: string) =>
   deleteConfigOption(CONFIG_KEYS.REFERRAL_SOURCES, list, source);
 
+export const saveNotificationSettings = async (
+  settings: NotificationSettings
+): Promise<ConfigMutationResult<NotificationSettings>> => {
+  const cleaned: NotificationSettings = {
+    email: settings.email.trim() || DEFAULT_NOTIFICATION_SETTINGS.email,
+    whatsappNumber: settings.whatsappNumber.replace(/[^0-9]/g, '') || DEFAULT_NOTIFICATION_SETTINGS.whatsappNumber,
+  };
+  const { ok, error } = await upsertConfigKey(CONFIG_KEYS.NOTIFICATION_SETTINGS, cleaned);
+  return { success: ok, data: cleaned, error };
+};
+
 // --- RESET TO FACTORY DEFAULTS ---
 
 export const resetDynamicConfigToDefaults = async (): Promise<{ ok: boolean; error?: string }> => {
@@ -268,6 +302,7 @@ export const resetDynamicConfigToDefaults = async (): Promise<{ ok: boolean; err
     upsertConfigKey(CONFIG_KEYS.OUTPUT_FORMATS, defaults.outputFormats),
     upsertConfigKey(CONFIG_KEYS.CUSTOMER_TYPES, defaults.customerTypes),
     upsertConfigKey(CONFIG_KEYS.REFERRAL_SOURCES, defaults.referralSources),
+    upsertConfigKey(CONFIG_KEYS.NOTIFICATION_SETTINGS, defaults.notificationSettings),
   ]);
   const failed = results.find((r) => !r.ok);
   return failed ? { ok: false, error: failed.error } : { ok: true };

@@ -98,7 +98,7 @@ export const Contact: React.FC = () => {
               
               {/* WhatsApp Card */}
               <a
-                href="https://wa.me/919884215538"
+                href="https://wa.me/918667539573"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="bg-white rounded-2xl p-5 border border-emerald-100 hover:border-emerald-400 shadow-sm hover:shadow-md transition-all flex items-center justify-between group"
@@ -112,7 +112,7 @@ export const Contact: React.FC = () => {
                       <span className="text-xs font-bold text-[#17283C]">WhatsApp Enquiry</span>
                       <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                     </div>
-                    <span className="text-sm font-semibold text-[#17283C] block">+91 98842 15538</span>
+                    <span className="text-sm font-semibold text-[#17283C] block">+91 86675 39573</span>
                     <span className="text-[11px] text-[#5C6E82]">Instant response for quotes &amp; files</span>
                   </div>
                 </div>
@@ -121,7 +121,7 @@ export const Contact: React.FC = () => {
 
               {/* Click-to-call Card */}
               <a
-                href="tel:+919884215538"
+                href="tel:+918667539573"
                 className="bg-white rounded-2xl p-5 border border-gray-100 hover:border-[#17283C] shadow-sm hover:shadow-md transition-all flex items-center justify-between group"
               >
                 <div className="flex items-center gap-4">
@@ -130,7 +130,7 @@ export const Contact: React.FC = () => {
                   </div>
                   <div>
                     <span className="text-xs font-bold text-[#17283C] block">Direct Phone Call</span>
-                    <span className="text-sm font-semibold text-[#17283C] block">98842 15538</span>
+                    <span className="text-sm font-semibold text-[#17283C] block">86675 39573</span>
                     <span className="text-[11px] text-[#5C6E82]">Click to call our service desk</span>
                   </div>
                 </div>
@@ -231,12 +231,12 @@ export const Contact: React.FC = () => {
                   </p>
                   <div className="pt-2">
                     <a
-                      href="https://wa.me/919884215538"
+                      href="https://wa.me/918667539573"
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-2 bg-[#20B6A3] text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow"
                     >
-                      <span>Need instant reply? WhatsApp 98842 15538</span>
+                      <span>Need instant reply? WhatsApp 86675 39573</span>
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   </div>

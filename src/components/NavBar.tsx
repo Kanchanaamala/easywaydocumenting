@@ -120,8 +120,8 @@ export const NavBar: React.FC = () => {
           })}
           <div className="pt-3 border-t border-gray-100 flex items-center justify-between px-2 text-xs text-[#5C6E82]">
             <span>Easy Way Documenting</span>
-            <a href="https://wa.me/919884215538" target="_blank" rel="noreferrer" className="text-[#20B6A3] font-semibold hover:underline">
-              WhatsApp: 98842 15538
+            <a href="https://wa.me/918667539573" target="_blank" rel="noreferrer" className="text-[#20B6A3] font-semibold hover:underline">
+              WhatsApp: 86675 39573
             </a>
           </div>
         </div>

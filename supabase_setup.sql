@@ -191,6 +191,13 @@ CREATE POLICY "Allow admin read page_views"
   TO authenticated
   USING (true);
 
+DROP POLICY IF EXISTS "Allow admin delete page_views" ON public.page_views;
+CREATE POLICY "Allow admin delete page_views"
+  ON public.page_views
+  FOR DELETE
+  TO authenticated
+  USING (true);
+
 
 -- 6. PRIVATE STORAGE BUCKET FOR CUSTOMER FILE UPLOADS (50MB max per file)
 INSERT INTO storage.buckets (id, name, public, file_size_limit)
@@ -274,7 +281,7 @@ GRANT SELECT ON public.dynamic_config TO anon;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.dynamic_config TO authenticated;
 
 GRANT INSERT ON public.page_views TO anon;
-GRANT SELECT, INSERT ON public.page_views TO authenticated;
+GRANT SELECT, INSERT, DELETE ON public.page_views TO authenticated;
 
 
 -- 8. ENABLE REALTIME LIVE SYNC (Must run after all tables above exist)

@@ -540,12 +540,12 @@ export const Home: React.FC = () => {
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <a
-                href="https://wa.me/919884215538"
+                href="https://wa.me/918667539573"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 active:scale-95 text-white font-semibold text-sm px-6 py-3.5 rounded-xl border border-white/20 transition-all"
               >
-                <span>WhatsApp: 98842 15538</span>
+                <span>WhatsApp: 86675 39573</span>
               </a>
             </div>
           </div>
