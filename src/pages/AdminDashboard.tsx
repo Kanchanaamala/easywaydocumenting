@@ -1431,15 +1431,28 @@ export const AdminDashboard: React.FC = () => {
                             </select>
                           </td>
 
-                          {/* Action Button */}
+                          {/* Action Buttons */}
                           <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                            <button
-                              onClick={() => setSelectedEnquiry(enq)}
-                              className="inline-flex items-center gap-1 bg-[#17283C] hover:bg-[#20B6A3] text-white px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>View / Edit</span>
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedEnquiry(enq)}
+                                className="inline-flex items-center gap-1 bg-[#17283C] hover:bg-[#20B6A3] text-white px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>View / Edit</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteEnquiry(enq)}
+                                className="inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors"
+                                title={`Delete enquiry ${enq.id}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Delete</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))
