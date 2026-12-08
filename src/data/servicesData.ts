@@ -1,8 +1,10 @@
+export type ServiceCategoryId = 'academic' | 'graphic' | 'uiux' | 'webdev' | 'support';
+
 export interface ServiceItem {
   id: string;
   name: string;
   category: string;
-  categoryId: 'academic' | 'graphic' | 'uiux' | 'support';
+  categoryId: ServiceCategoryId;
   description: string;
   features: string[];
   turnaround: string;
@@ -10,7 +12,7 @@ export interface ServiceItem {
 }
 
 export interface ServiceCategory {
-  id: 'academic' | 'graphic' | 'uiux' | 'support';
+  id: ServiceCategoryId;
   name: string;
   badge: string;
   description: string;
@@ -38,6 +40,13 @@ export const SERVICE_CATEGORIES: ServiceCategory[] = [
     badge: '17 Digital Capabilities',
     description: 'Modern, user-centric interfaces, dashboards, prototypes, and developer-ready Figma design systems.',
     iconName: 'Layout',
+  },
+  {
+    id: 'webdev',
+    name: 'Website Development Services',
+    badge: '12 Web Solutions',
+    description: 'Responsive business websites, student web projects, e-commerce stores, admin dashboards, and cloud hosting.',
+    iconName: 'Code2',
   },
   {
     id: 'support',
@@ -689,5 +698,119 @@ export const ALL_SERVICES: ServiceItem[] = [
     features: ['Exact KB limit compliance', 'Resolution preservation', 'Portal spec checklist'],
     turnaround: '3–6 Hours',
     popular: true,
+  },
+
+  // CATEGORY 5: Website Development Services (12)
+  {
+    id: 'custom-business-website',
+    name: 'Custom Business & Corporate Website',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'Clean, fast, mobile-first multi-page websites tailored for startups, institutions, clinics, agencies, and local businesses.',
+    features: ['Responsive mobile/desktop UI', 'WhatsApp & lead forms', 'SEO-ready structure'],
+    turnaround: '3–5 Days',
+    popular: true,
+  },
+  {
+    id: 'portfolio-personal-website',
+    name: 'Portfolio & Personal Brand Website',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'Modern interactive resume, faculty profile, research showcase, or creative portfolio website with project galleries.',
+    features: ['Custom personal domain setup', 'Downloadable CV & contact form', 'Smooth animations'],
+    turnaround: '2–3 Days',
+    popular: true,
+  },
+  {
+    id: 'academic-student-web-project',
+    name: 'Student & Final-Year Web Project Development',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'Complete mini-project and final-year full-stack web applications with clean code, database integration, and live demo hosting.',
+    features: ['Well-commented source code', 'Database & auth integration', 'Viva demo walkthrough'],
+    turnaround: '3–6 Days',
+    popular: true,
+  },
+  {
+    id: 'ecommerce-online-store',
+    name: 'E-Commerce & Online Store Development',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'Product catalog, shopping cart, WhatsApp/UPI order checkout, category filtering, and inventory management portal.',
+    features: ['Product & cart management', 'Payment / WhatsApp checkout', 'Order tracking admin'],
+    turnaround: '5–8 Days',
+    popular: true,
+  },
+  {
+    id: 'landing-page-development',
+    name: 'High-Converting Landing Page Development',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'Single-page promotional or product-launch website built for maximum engagement, fast loading, and lead capture.',
+    features: ['Conversion-focused sections', 'Instant enquiry capture', 'Fast load performance'],
+    turnaround: '24–48 Hours',
+  },
+  {
+    id: 'react-nextjs-frontend',
+    name: 'React / TypeScript / Tailwind Frontend App',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'Scalable, component-driven modern web interfaces crafted from your Figma designs or project requirements.',
+    features: ['Clean modular React code', 'Pixel-accurate responsive UI', 'API state integration'],
+    turnaround: '3–5 Days',
+  },
+  {
+    id: 'fullstack-web-app-api',
+    name: 'Full-Stack Web Application & Database Setup',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'End-to-end web apps with authentication, cloud database (Supabase / Firebase / PostgreSQL), file uploads, and email alerts.',
+    features: ['Role-based user auth', 'Cloud storage & CRUD APIs', 'Automated email/WhatsApp hooks'],
+    turnaround: '5–10 Days',
+  },
+  {
+    id: 'admin-dashboard-cms',
+    name: 'Custom Admin Dashboard & CMS Portal',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'Secure admin control panels to manage enquiries, analytics charts, dynamic content, file downloads, and user records.',
+    features: ['Live metrics & CSV export', 'Secure row-level access', 'Dynamic content editing'],
+    turnaround: '4–7 Days',
+  },
+  {
+    id: 'website-redesign-modernization',
+    name: 'Website Redesign & UI Modernization',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'Upgrade outdated or static HTML sites into sleek, accessible, mobile-friendly modern web experiences.',
+    features: ['Modern visual refresh', 'Mobile responsiveness fix', 'Improved navigation UX'],
+    turnaround: '2–4 Days',
+  },
+  {
+    id: 'speed-seo-mobile-optimization',
+    name: 'Website Speed, SEO & Mobile Optimization',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'Boost Core Web Vitals, clean up metadata/open-graph tags, compress assets, and fix mobile layout issues.',
+    features: ['Meta tags & sitemap setup', 'Bundle & image optimization', 'Mobile layout audit'],
+    turnaround: '24–48 Hours',
+  },
+  {
+    id: 'domain-hosting-ssl-deployment',
+    name: 'Domain, Hosting & SSL Deployment Setup',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'Configure custom domain DNS, HTTPS/SSL certificates, Netlify/Vercel/GitHub Pages CI builds, and environment variables.',
+    features: ['Custom domain DNS & SSL', 'Git-to-live CI/CD setup', 'Environment secret config'],
+    turnaround: '6–12 Hours',
+  },
+  {
+    id: 'website-maintenance-bugfix',
+    name: 'Website Maintenance, Form Fixes & Debugging',
+    category: 'Website Development Services',
+    categoryId: 'webdev',
+    description: 'Quick troubleshooting for broken forms, deployment errors, database permissions, CSS bugs, and ongoing feature updates.',
+    features: ['Root-cause bug resolution', 'Form & API troubleshooting', 'Safe live updates'],
+    turnaround: '6–24 Hours',
   },
 ];

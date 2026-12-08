@@ -7,9 +7,11 @@ import {
   MessageCircle,
   Clock,
   CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { saveContactMessage } from '../lib/storage';
+import { isValidEmail, isValidName, isValidPhone } from '../lib/validation';
 
 const InstagramIcon: React.FC<{ className?: string }> = ({ className = "w-5 h-5" }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -27,19 +29,64 @@ export const Contact: React.FC = () => {
   const [message, setMessage] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [submitError, setSubmitError] = useState('');
+
+  const clearFieldError = (field: string) => {
+    setSubmitError('');
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !email.trim() || !message.trim()) {
-      alert('Please fill out all required fields.');
+    const errors: Record<string, string> = {};
+
+    if (!name.trim()) {
+      errors.name = 'Please enter your name.';
+    } else if (!isValidName(name)) {
+      errors.name = 'Name must be at least 2 characters and contain letters.';
+    }
+
+    if (!email.trim()) {
+      errors.email = 'Please enter your email address.';
+    } else if (!isValidEmail(email)) {
+      errors.email = 'Please enter a valid email address (e.g. name@domain.com).';
+    }
+
+    if (!phone.trim()) {
+      errors.phone = 'Please enter your WhatsApp or phone number.';
+    } else if (!isValidPhone(phone)) {
+      errors.phone = 'Please enter a valid 10 to 15 digit phone number.';
+    }
+
+    if (!serviceOfInterest.trim()) {
+      errors.serviceOfInterest = 'Please choose an area of interest.';
+    }
+
+    if (!message.trim()) {
+      errors.message = 'Please enter your message or project query.';
+    } else if (message.trim().length < 10) {
+      errors.message = 'Please provide at least 10 characters describing your query.';
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      setSubmitError('Please fix the highlighted fields below before sending.');
       return;
     }
 
+    setFieldErrors({});
+    setSubmitError('');
     setIsSubmitting(true);
     const result = await saveContactMessage({
       name: name.trim(),
       email: email.trim(),
-      phone: phone.trim() || undefined,
+      phone: phone.trim(),
       serviceOfInterest,
       message: message.trim(),
     });
@@ -54,7 +101,7 @@ export const Contact: React.FC = () => {
         colors: ['#20B6A3', '#17283C'],
       });
     } else {
-      alert(result.error || 'Could not send your message. Please try again or reach us on WhatsApp.');
+      setSubmitError(result.error || 'Could not send your message. Please try again or reach us on WhatsApp.');
     }
   };
 
@@ -242,7 +289,14 @@ export const Contact: React.FC = () => {
                   </div>
                 </div>
               ) : (
-                <form onSubmit={handleSubmit} className="space-y-4">
+                <form onSubmit={handleSubmit} noValidate className="space-y-4">
+                  {submitError && (
+                    <div className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded-xl flex items-center gap-2.5 text-xs">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{submitError}</span>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-semibold text-[#17283C] mb-1">
@@ -253,9 +307,17 @@ export const Contact: React.FC = () => {
                         required
                         placeholder="e.g. Anand S."
                         value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-[#F7F5F0]/40"
+                        onChange={(e) => {
+                          setName(e.target.value);
+                          clearFieldError('name');
+                        }}
+                        className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm ${
+                          fieldErrors.name ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200 bg-[#F7F5F0]/40'
+                        }`}
                       />
+                      {fieldErrors.name && (
+                        <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.name}</p>
+                      )}
                     </div>
 
                     <div>
@@ -267,9 +329,17 @@ export const Contact: React.FC = () => {
                         required
                         placeholder="e.g. anand@gmail.com"
                         value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-[#F7F5F0]/40"
+                        onChange={(e) => {
+                          setEmail(e.target.value);
+                          clearFieldError('email');
+                        }}
+                        className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm ${
+                          fieldErrors.email ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200 bg-[#F7F5F0]/40'
+                        }`}
                       />
+                      {fieldErrors.email && (
+                        <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.email}</p>
+                      )}
                     </div>
                   </div>
 
@@ -281,28 +351,45 @@ export const Contact: React.FC = () => {
                       <input
                         type="tel"
                         required
-                        placeholder="e.g. 98842 15538"
+                        placeholder="e.g. 86675 39573"
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-[#F7F5F0]/40"
+                        onChange={(e) => {
+                          setPhone(e.target.value);
+                          clearFieldError('phone');
+                        }}
+                        className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm ${
+                          fieldErrors.phone ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200 bg-[#F7F5F0]/40'
+                        }`}
                       />
+                      {fieldErrors.phone && (
+                        <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.phone}</p>
+                      )}
                     </div>
 
                     <div>
                       <label className="block text-xs font-semibold text-[#17283C] mb-1">
-                        Area of Interest
+                        Area of Interest <span className="text-rose-500">*</span>
                       </label>
                       <select
                         value={serviceOfInterest}
-                        onChange={(e) => setServiceOfInterest(e.target.value)}
-                        className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-white"
+                        onChange={(e) => {
+                          setServiceOfInterest(e.target.value);
+                          clearFieldError('serviceOfInterest');
+                        }}
+                        className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-white ${
+                          fieldErrors.serviceOfInterest ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200'
+                        }`}
                       >
                         <option value="Academic & Research Documentation">Academic &amp; Research Documentation</option>
                         <option value="Graphic Design Services">Graphic Design Services</option>
                         <option value="UI/UX & Digital Design Services">UI/UX &amp; Digital Design Services</option>
+                        <option value="Website Development Services">Website Development Services</option>
                         <option value="Digital & Document Support Services">Digital &amp; Document Support Services</option>
                         <option value="General Question / Quotation">General Question / Quotation</option>
                       </select>
+                      {fieldErrors.serviceOfInterest && (
+                        <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.serviceOfInterest}</p>
+                      )}
                     </div>
                   </div>
 
@@ -315,9 +402,17 @@ export const Contact: React.FC = () => {
                       rows={4}
                       placeholder="Ask about guidelines, pricing, rush deliveries, or special formatting requirements..."
                       value={message}
-                      onChange={(e) => setMessage(e.target.value)}
-                      className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-[#F7F5F0]/40"
+                      onChange={(e) => {
+                        setMessage(e.target.value);
+                        clearFieldError('message');
+                      }}
+                      className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm ${
+                        fieldErrors.message ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200 bg-[#F7F5F0]/40'
+                      }`}
                     />
+                    {fieldErrors.message && (
+                      <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.message}</p>
+                    )}
                   </div>
 
                   <button

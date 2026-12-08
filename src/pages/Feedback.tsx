@@ -6,6 +6,7 @@ import {
   type CustomerFeedback,
 } from '../lib/storage';
 import { getDefaultConfigBundle, subscribeDynamicConfig } from '../lib/dynamicConfig';
+import { isValidEmail, isValidName } from '../lib/validation';
 import type { ServiceItem } from '../data/servicesData';
 import {
   Star,
@@ -15,7 +16,8 @@ import {
   Sparkles,
   Filter,
   ThumbsUp,
-  MessageSquare
+  MessageSquare,
+  AlertCircle
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -37,6 +39,18 @@ export const Feedback: React.FC = () => {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [submitError, setSubmitError] = useState('');
+
+  const clearFieldError = (field: string) => {
+    setSubmitError('');
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
 
   useEffect(() => {
     const unsubFeedback = subscribeApprovedFeedback((items) => {
@@ -60,21 +74,52 @@ export const Feedback: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerName.trim() || !email.trim() || !whatLiked.trim()) {
-      alert('Please fill out all required fields.');
+    const errors: Record<string, string> = {};
+
+    if (!customerName.trim()) {
+      errors.customerName = 'Please enter your name.';
+    } else if (!isValidName(customerName)) {
+      errors.customerName = 'Name must be at least 2 characters and contain letters.';
+    }
+
+    if (!email.trim()) {
+      errors.email = 'Please enter your email address.';
+    } else if (!isValidEmail(email)) {
+      errors.email = 'Please enter a valid email address.';
+    }
+
+    if (!serviceUsed.trim()) {
+      errors.serviceUsed = 'Please select the service used.';
+    }
+
+    if (!whatLiked.trim()) {
+      errors.whatLiked = 'Please share what you liked about our service.';
+    } else if (whatLiked.trim().length < 10) {
+      errors.whatLiked = 'Please write at least 10 characters in your review.';
+    }
+
+    if (suggestions.trim().length > 0 && suggestions.trim().length < 3) {
+      errors.suggestions = 'Suggestions must be at least 3 characters if entered.';
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      setSubmitError('Please fix the highlighted fields below before submitting.');
       return;
     }
 
+    setFieldErrors({});
+    setSubmitError('');
     setIsSubmitting(true);
     const result = await saveCustomerFeedback({
-      customerName,
-      email,
+      customerName: customerName.trim(),
+      email: email.trim(),
       serviceUsed,
       overallRating,
       qualityRating,
       deliveryRating,
-      whatLiked,
-      suggestions: suggestions || undefined,
+      whatLiked: whatLiked.trim(),
+      suggestions: suggestions.trim() || undefined,
     }, 'Pending');
 
     setIsSubmitting(false);
@@ -89,7 +134,7 @@ export const Feedback: React.FC = () => {
       const updated = await getPublicApprovedFeedback();
       setFeedbackList(updated);
     } else {
-      alert(result.error || 'Failed to submit feedback. Please try again.');
+      setSubmitError(result.error || 'Failed to submit feedback. Please try again.');
     }
   };
 
@@ -180,7 +225,14 @@ export const Feedback: React.FC = () => {
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handleSubmit} className="space-y-4">
+                <form onSubmit={handleSubmit} noValidate className="space-y-4">
+                  {submitError && (
+                    <div className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded-xl flex items-center gap-2 text-xs">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{submitError}</span>
+                    </div>
+                  )}
+
                   {/* Name */}
                   <div>
                     <label className="block text-xs font-semibold text-[#17283C] mb-1">
@@ -191,9 +243,17 @@ export const Feedback: React.FC = () => {
                       required
                       placeholder="e.g. Dr. Rajesh / Priya Mohan"
                       value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-[#F7F5F0]/40 transition-shadow"
+                      onChange={(e) => {
+                        setCustomerName(e.target.value);
+                        clearFieldError('customerName');
+                      }}
+                      className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm transition-shadow ${
+                        fieldErrors.customerName ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200 bg-[#F7F5F0]/40'
+                      }`}
                     />
+                    {fieldErrors.customerName && (
+                      <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.customerName}</p>
+                    )}
                   </div>
 
                   {/* Email */}
@@ -207,9 +267,17 @@ export const Feedback: React.FC = () => {
                       required
                       placeholder="e.g. yourname@university.edu"
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-[#F7F5F0]/40 transition-shadow"
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        clearFieldError('email');
+                      }}
+                      className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm transition-shadow ${
+                        fieldErrors.email ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200 bg-[#F7F5F0]/40'
+                      }`}
                     />
+                    {fieldErrors.email && (
+                      <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.email}</p>
+                    )}
                   </div>
 
                   {/* Service Used */}
@@ -219,8 +287,13 @@ export const Feedback: React.FC = () => {
                     </label>
                     <select
                       value={serviceUsed}
-                      onChange={(e) => setServiceUsed(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-white"
+                      onChange={(e) => {
+                        setServiceUsed(e.target.value);
+                        clearFieldError('serviceUsed');
+                      }}
+                      className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-white ${
+                        fieldErrors.serviceUsed ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200'
+                      }`}
                     >
                       {servicesList.map((s) => (
                         <option key={s.id} value={s.name}>
@@ -228,6 +301,9 @@ export const Feedback: React.FC = () => {
                         </option>
                       ))}
                     </select>
+                    {fieldErrors.serviceUsed && (
+                      <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.serviceUsed}</p>
+                    )}
                   </div>
 
                   {/* Rating 1: Overall Experience */}
@@ -249,9 +325,17 @@ export const Feedback: React.FC = () => {
                       rows={3}
                       placeholder="e.g. Turnaround was super fast, IEEE formatting was accepted on first submission, excellent WhatsApp responsiveness..."
                       value={whatLiked}
-                      onChange={(e) => setWhatLiked(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-[#F7F5F0]/40 transition-shadow"
+                      onChange={(e) => {
+                        setWhatLiked(e.target.value);
+                        clearFieldError('whatLiked');
+                      }}
+                      className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm transition-shadow ${
+                        fieldErrors.whatLiked ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200 bg-[#F7F5F0]/40'
+                      }`}
                     />
+                    {fieldErrors.whatLiked && (
+                      <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.whatLiked}</p>
+                    )}
                   </div>
 
                   {/* Suggestions for Improvement */}
@@ -263,9 +347,17 @@ export const Feedback: React.FC = () => {
                       rows={2}
                       placeholder="Any features or formats you'd like us to offer..."
                       value={suggestions}
-                      onChange={(e) => setSuggestions(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm bg-[#F7F5F0]/40 transition-shadow"
+                      onChange={(e) => {
+                        setSuggestions(e.target.value);
+                        clearFieldError('suggestions');
+                      }}
+                      className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm transition-shadow ${
+                        fieldErrors.suggestions ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200 bg-[#F7F5F0]/40'
+                      }`}
                     />
+                    {fieldErrors.suggestions && (
+                      <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.suggestions}</p>
+                    )}
                   </div>
 
                   {/* Submit Button with micro-press animation */}

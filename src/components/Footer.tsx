@@ -134,6 +134,11 @@ export const Footer: React.FC = () => {
                 </Link>
               </li>
               <li>
+                <Link to="/services?cat=webdev" className="text-[#5C6E82] hover:text-[#20B6A3] transition-colors">
+                  Website Development
+                </Link>
+              </li>
+              <li>
                 <Link to="/services?cat=support" className="text-[#5C6E82] hover:text-[#20B6A3] transition-colors">
                   Digital Document Support
                 </Link>

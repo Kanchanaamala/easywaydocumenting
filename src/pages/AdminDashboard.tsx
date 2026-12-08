@@ -44,7 +44,7 @@ import {
   resetDynamicConfigToDefaults,
 } from '../lib/dynamicConfig';
 import { generateAdminReplyMessage, type AdminWhatsAppTemplateType } from '../lib/whatsapp';
-import type { ServiceItem } from '../data/servicesData';
+import type { ServiceItem, ServiceCategoryId } from '../data/servicesData';
 import setupSqlScript from '../../supabase_setup.sql?raw';
 import {
   ShieldCheck,
@@ -199,7 +199,7 @@ export const AdminDashboard: React.FC = () => {
   // New / Edit Service Form State
   const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
   const [newServiceName, setNewServiceName] = useState('');
-  const [newServiceCategory, setNewServiceCategory] = useState<'academic' | 'graphic' | 'uiux' | 'support'>('academic');
+  const [newServiceCategory, setNewServiceCategory] = useState<ServiceCategoryId>('academic');
   const [newServiceDesc, setNewServiceDesc] = useState('');
   const [newServiceFeatures, setNewServiceFeatures] = useState('');
   const [newServiceTurnaround, setNewServiceTurnaround] = useState('24–48 hours');
@@ -856,10 +856,11 @@ export const AdminDashboard: React.FC = () => {
       showToast('Please provide a service title.', 'info');
       return;
     }
-    const catMap: Record<'academic' | 'graphic' | 'uiux' | 'support', string> = {
+    const catMap: Record<ServiceCategoryId, string> = {
       academic: 'Academic & Research Documentation',
       graphic: 'Graphic Design Services',
       uiux: 'UI/UX & Digital Design Services',
+      webdev: 'Website Development Services',
       support: 'Digital & Document Support Services',
     };
     const featuresArr = newServiceFeatures
@@ -2451,7 +2452,7 @@ export const AdminDashboard: React.FC = () => {
               <button
                 onClick={handleResetToDefaults}
                 className="px-4 py-2.5 rounded-xl border border-gray-200 hover:border-rose-300 hover:bg-rose-50 text-xs font-semibold text-[#5C6E82] hover:text-rose-600 flex items-center gap-2 transition-all shrink-0"
-                title="Restore initial 68 services and default form dropdown choices"
+                title="Restore initial 80 services and default form dropdown choices"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset Factory Defaults</span>
@@ -2830,13 +2831,14 @@ export const AdminDashboard: React.FC = () => {
                       <select
                         value={newServiceCategory}
                         onChange={(e) =>
-                          setNewServiceCategory(e.target.value as 'academic' | 'graphic' | 'uiux' | 'support')
+                          setNewServiceCategory(e.target.value as ServiceCategoryId)
                         }
                         className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#20B6A3] bg-white font-medium text-[#17283C]"
                       >
                         <option value="academic">Academic &amp; Research Documentation</option>
                         <option value="graphic">Graphic Design Services</option>
                         <option value="uiux">UI/UX &amp; Digital Design Services</option>
+                        <option value="webdev">Website Development Services</option>
                         <option value="support">Digital &amp; Document Support Services</option>
                       </select>
                     </div>
@@ -2939,6 +2941,7 @@ export const AdminDashboard: React.FC = () => {
                       { id: 'academic', label: 'Academic' },
                       { id: 'graphic', label: 'Graphic' },
                       { id: 'uiux', label: 'UI/UX' },
+                      { id: 'webdev', label: 'Web Dev' },
                       { id: 'support', label: 'Digital Support' },
                     ].map((tab) => (
                       <button
@@ -2978,6 +2981,8 @@ export const AdminDashboard: React.FC = () => {
                                 ? 'bg-amber-50 text-amber-700'
                                 : service.categoryId === 'uiux'
                                 ? 'bg-purple-50 text-purple-700'
+                                : service.categoryId === 'webdev'
+                                ? 'bg-cyan-50 text-cyan-700'
                                 : 'bg-emerald-50 text-emerald-700'
                             }`}
                           >

@@ -102,10 +102,17 @@ export const fetchDynamicConfig = async (): Promise<DynamicConfigBundle> => {
       map.set(row.key, row.value);
     });
 
+    const rawServices = map.get(CONFIG_KEYS.SERVICES);
+    let resolvedServices: ServiceItem[] = defaults.services;
+    if (Array.isArray(rawServices)) {
+      const hasWebDev = rawServices.some((s: ServiceItem) => s?.categoryId === 'webdev');
+      resolvedServices = hasWebDev
+        ? rawServices
+        : [...rawServices, ...ALL_SERVICES.filter((s) => s.categoryId === 'webdev')];
+    }
+
     return {
-      services: Array.isArray(map.get(CONFIG_KEYS.SERVICES))
-        ? map.get(CONFIG_KEYS.SERVICES)
-        : defaults.services,
+      services: resolvedServices,
       formattingStyles: Array.isArray(map.get(CONFIG_KEYS.FORMATTING_STYLES))
         ? map.get(CONFIG_KEYS.FORMATTING_STYLES)
         : defaults.formattingStyles,

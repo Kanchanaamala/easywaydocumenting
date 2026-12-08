@@ -4,6 +4,7 @@ import {
   GraduationCap,
   Palette,
   Layout,
+  Code2,
   FileText,
   CheckCircle2,
   Clock,
@@ -185,23 +186,24 @@ export const Home: React.FC = () => {
         </div>
       </section>
 
-      {/* 2. TRUST SECTION: Four Service Highlights */}
+      {/* 2. TRUST SECTION: Five Service Highlights */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="text-center max-w-3xl mx-auto mb-12">
           <span className="text-xs font-bold uppercase tracking-wider text-[#20B6A3]">What We Specialize In</span>
           <h2 className="text-2xl sm:text-3xl font-bold font-['Poppins',sans-serif] text-[#17283C] mt-1">
-            Four Core Pillars of Documentation &amp; Design
+            Five Core Pillars of Documentation, Design &amp; Web
           </h2>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-5">
           {SERVICE_CATEGORIES.map((cat) => {
             const catCount = servicesList.filter((s) => s.categoryId === cat.id).length;
             const icons = {
               academic: <GraduationCap className="w-6 h-6 text-[#20B6A3]" />,
               graphic: <Palette className="w-6 h-6 text-[#F2A65A]" />,
               uiux: <Layout className="w-6 h-6 text-[#20B6A3]" />,
-              support: <FileText className="w-6 h-6 text-[#F2A65A]" />,
+              webdev: <Code2 className="w-6 h-6 text-[#F2A65A]" />,
+              support: <FileText className="w-6 h-6 text-[#20B6A3]" />,
             };
 
             return (
