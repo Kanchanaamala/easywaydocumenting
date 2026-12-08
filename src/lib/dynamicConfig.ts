@@ -33,11 +33,16 @@ export const DEFAULT_CUSTOMER_TYPES: string[] = [
 ];
 
 export const DEFAULT_REFERRAL_SOURCES: string[] = [
-  'College',
-  'WhatsApp',
   'Instagram',
+  'Facebook',
+  'WhatsApp',
+  'WhatsApp Channel',
   'Telegram',
-  'Friends / Referral',
+  'Google Search',
+  'Website',
+  'LinkedIn',
+  'Friend / Referral',
+  'College / Campus',
   'Other',
 ];
 
@@ -57,7 +62,7 @@ export interface NotificationSettings {
 
 export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   email: 'easywaydocumenting@gmail.com',
-  whatsappNumber: '918667539573',
+  whatsappNumber: '919884215538',
 };
 
 export interface DynamicConfigBundle {
@@ -123,7 +128,9 @@ export const fetchDynamicConfig = async (): Promise<DynamicConfigBundle> => {
         ? map.get(CONFIG_KEYS.CUSTOMER_TYPES)
         : defaults.customerTypes,
       referralSources: Array.isArray(map.get(CONFIG_KEYS.REFERRAL_SOURCES))
-        ? map.get(CONFIG_KEYS.REFERRAL_SOURCES)
+        ? Array.from(
+            new Set([...DEFAULT_REFERRAL_SOURCES, ...map.get(CONFIG_KEYS.REFERRAL_SOURCES)])
+          )
         : defaults.referralSources,
       notificationSettings: map.get(CONFIG_KEYS.NOTIFICATION_SETTINGS)
         ? {

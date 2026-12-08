@@ -66,16 +66,18 @@ export const Services: React.FC = () => {
     <div className="space-y-12 pb-20">
       {/* Page Header */}
       <section className="bg-[#17283C] text-white py-14 sm:py-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center max-w-3xl mx-auto space-y-4">
-          <span className="text-xs font-bold uppercase tracking-widest text-[#20B6A3] bg-white/10 px-3.5 py-1 rounded-full">
-            Complete Service Catalog
-          </span>
-          <h1 className="text-3xl sm:text-5xl font-extrabold font-['Poppins',sans-serif] tracking-tight">
-            Our Professional Services
-          </h1>
-          <p className="text-gray-300 text-sm sm:text-base leading-relaxed">
-            Browse all specialized solutions across Academic Documentation, Graphic Design, UI/UX Design, and Digital Document Support. Select any service to enquire or get an instant quote.
-          </p>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-3xl mx-auto text-center space-y-4">
+            <span className="inline-block text-xs font-bold uppercase tracking-widest text-[#20B6A3] bg-white/10 px-3.5 py-1.5 rounded-full">
+              Complete Service Catalog
+            </span>
+            <h1 className="text-3xl sm:text-5xl font-extrabold font-['Poppins',sans-serif] tracking-tight">
+              Our Professional Services
+            </h1>
+            <p className="text-gray-300 text-sm sm:text-base leading-relaxed">
+              Browse all specialized solutions across Academic Documentation, Graphic Design, UI/UX Design, Website Development, and Digital Document Support. Select any service to enquire or get an instant quote.
+            </p>
+          </div>
         </div>
       </section>
 
@@ -322,10 +324,10 @@ export const Services: React.FC = () => {
               Multi-Service Form
             </Link>
             <a
-              href="https://wa.me/918667539573"
+              href="https://wa.me/919884215538"
               target="_blank"
               rel="noopener noreferrer"
-              className="bg-[#20B6A3] active:scale-95 text-white text-xs font-semibold px-5 py-3 rounded-xl transition-colors"
+              className="bg-[#20B6A3] hover:bg-[#1aa392] active:scale-95 text-white text-xs font-semibold px-5 py-3 rounded-xl transition-colors"
             >
               WhatsApp Us
             </a>

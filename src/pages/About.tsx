@@ -17,17 +17,19 @@ export const About: React.FC = () => {
   return (
     <div className="space-y-16 pb-16">
       {/* Hero Banner */}
-      <section className="bg-[#17283C] text-white py-16 sm:py-20 relative overflow-hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 text-center max-w-3xl mx-auto">
-          <span className="text-xs font-bold uppercase tracking-widest text-[#20B6A3] bg-white/10 px-3 py-1 rounded-full">
-            About Easy Way Documenting
-          </span>
-          <h1 className="text-3xl sm:text-5xl font-extrabold font-['Poppins',sans-serif] mt-4 mb-4 tracking-tight">
-            Making Documentation Simple and Design Exceptional.
-          </h1>
-          <p className="text-gray-300 text-base sm:text-lg leading-relaxed">
-            Your dedicated one-stop documentation and creative design partner, providing academic documentation, research paper formatting, graphic design, UI/UX design and digital document support services.
-          </p>
+      <section className="bg-[#17283C] text-white py-14 sm:py-20 relative overflow-hidden">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+          <div className="max-w-3xl mx-auto text-center space-y-4">
+            <span className="inline-block text-xs font-bold uppercase tracking-widest text-[#20B6A3] bg-white/10 px-3.5 py-1.5 rounded-full">
+              About Easy Way Documenting
+            </span>
+            <h1 className="text-3xl sm:text-5xl font-extrabold font-['Poppins',sans-serif] tracking-tight leading-tight">
+              Making Documentation Simple and Design Exceptional.
+            </h1>
+            <p className="text-gray-300 text-base sm:text-lg leading-relaxed">
+              Your dedicated one-stop documentation, creative design, and web development partner providing academic formatting, UI/UX design, custom websites, and document support services.
+            </p>
+          </div>
         </div>
       </section>
 
@@ -97,7 +99,7 @@ export const About: React.FC = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
             <div>
-              <span className="block text-3xl sm:text-4xl font-extrabold text-[#17283C] font-['Poppins',sans-serif]">60+</span>
+              <span className="block text-3xl sm:text-4xl font-extrabold text-[#17283C] font-['Poppins',sans-serif]">80+</span>
               <span className="text-xs sm:text-sm text-[#5C6E82] font-medium mt-1 block">Full-Stack Services</span>
             </div>
             <div>
@@ -135,7 +137,7 @@ export const About: React.FC = () => {
               Submit Project
             </Link>
             <a
-              href="https://wa.me/918667539573"
+              href="https://wa.me/919884215538"
               target="_blank"
               rel="noopener noreferrer"
               className="bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-semibold px-5 py-3 rounded-xl transition-all"

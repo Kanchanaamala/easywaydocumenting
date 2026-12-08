@@ -17,19 +17,19 @@ export const Logo: React.FC<LogoProps> = ({
   const isLight = variant === 'light';
 
   const iconSizes = {
-    sm: 'h-8',
-    md: 'h-10',
-    lg: 'h-12',
+    sm: 'h-7 sm:h-8',
+    md: 'h-8 sm:h-10',
+    lg: 'h-10 sm:h-12',
   };
 
   const textSizes = {
-    sm: 'text-lg',
-    md: 'text-xl',
-    lg: 'text-2xl',
+    sm: 'text-sm sm:text-lg',
+    md: 'text-base sm:text-xl',
+    lg: 'text-lg sm:text-2xl',
   };
 
   return (
-    <Link to="/" className={`inline-flex items-center gap-3 group focus:outline-none ${className}`}>
+    <Link to="/" className={`inline-flex items-center gap-2 sm:gap-3 group focus:outline-none min-w-0 ${className}`}>
       {/* Official Easy Way Documenting (EW) Monogram Logo */}
       <div
         className={`relative flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform duration-300 ${
@@ -45,16 +45,16 @@ export const Logo: React.FC<LogoProps> = ({
 
       {/* Brand Name & Tagline */}
       {!hideText && (
-        <div className="flex flex-col">
+        <div className="flex flex-col min-w-0">
           <span
-            className={`font-['Poppins',sans-serif] font-bold tracking-tight leading-tight transition-colors duration-200 ${textSizes[size]} ${
+            className={`font-['Poppins',sans-serif] font-bold tracking-tight leading-tight transition-colors duration-200 whitespace-nowrap ${textSizes[size]} ${
               isLight ? 'text-white' : 'text-[#17283C]'
             }`}
           >
             Easy Way <span className="text-[#20B6A3]">Documenting</span>
           </span>
           <span
-            className={`text-[10px] font-medium tracking-wider uppercase transition-colors duration-200 ${
+            className={`text-[9px] sm:text-[10px] font-medium tracking-wider uppercase transition-colors duration-200 truncate ${
               isLight ? 'text-gray-300' : 'text-[#5C6E82]'
             }`}
           >

@@ -18,11 +18,11 @@ export const HowItWorks: React.FC = () => {
     {
       number: '01',
       title: 'Choose Your Service',
-      desc: 'Select from our 60+ specialized documentation or design services across Academic, Graphic Design, UI/UX, or Document Support.',
+      desc: 'Select from our 80+ specialized services across Academic Documentation, Graphic Design, UI/UX, Website Development, and Document Support.',
       icon: <MousePointerClick className="w-7 h-7 text-[#20B6A3]" />,
       actionText: 'Explore Service Catalog',
       actionLink: '/services',
-      tips: 'You can choose multiple services in a single enquiry if your project spans both documentation and slide/poster design.',
+      tips: 'You can choose multiple services in a single enquiry if your project spans documentation, design, and website development.',
     },
     {
       number: '02',
@@ -39,7 +39,7 @@ export const HowItWorks: React.FC = () => {
       desc: 'Our technical editing and design team analyzes your requirements, confirms page count and deadlines, and sends a transparent quote via WhatsApp or Email.',
       icon: <CheckCheck className="w-7 h-7 text-[#20B6A3]" />,
       actionText: 'Connect on WhatsApp',
-      actionLink: 'https://wa.me/918667539573',
+      actionLink: 'https://wa.me/919884215538',
       tips: 'We provide immediate acknowledgment within 30–60 minutes and discuss any specific reviewer remarks or formatting constraints.',
     },
     {
@@ -75,17 +75,19 @@ export const HowItWorks: React.FC = () => {
   return (
     <div className="space-y-16 pb-20">
       {/* Header */}
-      <section className="bg-[#17283C] text-white py-16 text-center">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl mx-auto space-y-4">
-          <span className="text-xs font-bold uppercase tracking-widest text-[#20B6A3] bg-white/10 px-3.5 py-1 rounded-full">
-            Transparent Workflow
-          </span>
-          <h1 className="text-3xl sm:text-5xl font-extrabold font-['Poppins',sans-serif] tracking-tight">
-            How It Works
-          </h1>
-          <p className="text-gray-300 text-sm sm:text-base leading-relaxed">
-            From initial submission to final digital delivery, our 4-step streamlined process makes working with Easy Way Documenting effortless.
-          </p>
+      <section className="bg-[#17283C] text-white py-14 sm:py-16 text-center">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-3xl mx-auto space-y-4">
+            <span className="inline-block text-xs font-bold uppercase tracking-widest text-[#20B6A3] bg-white/10 px-3.5 py-1.5 rounded-full">
+              Transparent Workflow
+            </span>
+            <h1 className="text-3xl sm:text-5xl font-extrabold font-['Poppins',sans-serif] tracking-tight">
+              How It Works
+            </h1>
+            <p className="text-gray-300 text-sm sm:text-base leading-relaxed">
+              From initial submission to final digital delivery, our 4-step streamlined process makes working with Easy Way Documenting effortless.
+            </p>
+          </div>
         </div>
       </section>
 

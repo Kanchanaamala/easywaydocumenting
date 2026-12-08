@@ -43,9 +43,13 @@ import {
   saveNotificationSettings,
   resetDynamicConfigToDefaults,
 } from '../lib/dynamicConfig';
-import { generateAdminReplyMessage, type AdminWhatsAppTemplateType } from '../lib/whatsapp';
+import {
+  generateAdminReplyMessage,
+  normalizeWhatsAppPhone,
+  type AdminWhatsAppTemplateType,
+} from '../lib/whatsapp';
+import { validateAdminPasswordStrength } from '../lib/validation';
 import type { ServiceItem, ServiceCategoryId } from '../data/servicesData';
-import setupSqlScript from '../../supabase_setup.sql?raw';
 import {
   ShieldCheck,
   Search,
@@ -94,6 +98,8 @@ import {
   Copy,
   Check,
   Bell,
+  KeyRound,
+  MapPin,
 } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
@@ -106,7 +112,15 @@ export const AdminDashboard: React.FC = () => {
   const [adminPassword, setAdminPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [authSuccessMsg, setAuthSuccessMsg] = useState('');
   const [signedInAdminEmail, setSignedInAdminEmail] = useState<string>('');
+  const [mustChangePassword, setMustChangePassword] = useState<boolean>(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState<boolean>(false);
+  const [forgotPasswordMode, setForgotPasswordMode] = useState<boolean>(false);
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [passwordUpdateLoading, setPasswordUpdateLoading] = useState(false);
+  const [passwordUpdateError, setPasswordUpdateError] = useState('');
 
   // Loading & Error State
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
@@ -114,26 +128,6 @@ export const AdminDashboard: React.FC = () => {
   const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [clearingAnalytics, setClearingAnalytics] = useState<boolean>(false);
-  const [copiedSql, setCopiedSql] = useState<boolean>(false);
-
-  const supabaseProjectRef = useMemo(() => {
-    try {
-      const url = (import.meta.env.VITE_SUPABASE_URL || '').trim();
-      return url ? new URL(url).hostname.split('.')[0] : '';
-    } catch {
-      return '';
-    }
-  }, []);
-
-  const handleCopySetupSql = async () => {
-    try {
-      await navigator.clipboard.writeText(setupSqlScript);
-      setCopiedSql(true);
-      setTimeout(() => setCopiedSql(false), 3000);
-    } catch {
-      alert('Could not copy automatically. Please copy from supabase_setup.sql.');
-    }
-  };
 
   // Active Tab: enquiries | analytics | feedback | messages | config
   const [activeTab, setActiveTab] = useState<'enquiries' | 'analytics' | 'feedback' | 'messages' | 'config'>('enquiries');
@@ -147,6 +141,8 @@ export const AdminDashboard: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [customerTypeFilter, setCustomerTypeFilter] = useState<string>('All');
+  const [dateFromFilter, setDateFromFilter] = useState<string>('');
+  const [dateToFilter, setDateToFilter] = useState<string>('');
   const [selectedEnquiry, setSelectedEnquiry] = useState<ProjectEnquiry | null>(null);
 
   // Modal Editing State
@@ -279,15 +275,21 @@ export const AdminDashboard: React.FC = () => {
       const authed = Boolean(session?.user);
       setIsAuthenticated(authed);
       setSignedInAdminEmail(session?.user?.email || '');
+      setMustChangePassword(Boolean(session?.user?.user_metadata?.must_change_password));
       setAuthChecking(false);
     });
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       const authed = Boolean(session?.user);
       setIsAuthenticated(authed);
       setSignedInAdminEmail(session?.user?.email || '');
+      if (event === 'PASSWORD_RECOVERY') {
+        setMustChangePassword(true);
+      } else {
+        setMustChangePassword(Boolean(session?.user?.user_metadata?.must_change_password));
+      }
     });
 
     return () => {
@@ -364,11 +366,10 @@ export const AdminDashboard: React.FC = () => {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    setAuthSuccessMsg('');
 
     if (!isSupabaseConfigured) {
-      setAuthError(
-        'Supabase is not configured. Please add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Netlify Environment Variables.'
-      );
+      setAuthError('Authentication service is currently unavailable.');
       return;
     }
 
@@ -380,43 +381,153 @@ export const AdminDashboard: React.FC = () => {
     setAuthLoading(false);
 
     if (error || !data.session) {
-      setAuthError(
-        error?.message || 'Invalid admin email or password. Make sure you created this user in Supabase Authentication -> Users.'
-      );
+      setAuthError(error?.message || 'Invalid administrator credentials.');
     } else {
       setIsAuthenticated(true);
       setSignedInAdminEmail(data.user?.email || adminEmail.trim());
+      setMustChangePassword(Boolean(data.user?.user_metadata?.must_change_password));
       setAdminPassword('');
     }
+  };
+
+  const handlePasswordResetRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthSuccessMsg('');
+
+    const target = adminEmail.trim();
+    if (!target || !target.includes('@')) {
+      setAuthError('Please enter your registered administrator email address.');
+      return;
+    }
+
+    setAuthLoading(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(target, {
+      redirectTo: `${window.location.origin}/admin`,
+    });
+    setAuthLoading(false);
+
+    if (error) {
+      setAuthError(error.message || 'Unable to send password reset email.');
+    } else {
+      setAuthSuccessMsg('If an administrator account matches that email, a password reset link has been sent.');
+    }
+  };
+
+  const handleUpdateAdminPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordUpdateError('');
+
+    const strengthError = validateAdminPasswordStrength(newPasswordInput);
+    if (strengthError) {
+      setPasswordUpdateError(strengthError);
+      return;
+    }
+    if (newPasswordInput !== confirmPasswordInput) {
+      setPasswordUpdateError('Passwords do not match.');
+      return;
+    }
+
+    setPasswordUpdateLoading(true);
+    const { error } = await supabase.auth.updateUser({
+      password: newPasswordInput,
+      data: { must_change_password: false },
+    });
+    setPasswordUpdateLoading(false);
+
+    if (error) {
+      setPasswordUpdateError(error.message || 'Could not update password.');
+      return;
+    }
+
+    setMustChangePassword(false);
+    setShowChangePasswordModal(false);
+    setNewPasswordInput('');
+    setConfirmPasswordInput('');
+    showToast('Administrator password updated securely.');
   };
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
     setIsAuthenticated(false);
+    setMustChangePassword(false);
+    setShowChangePasswordModal(false);
     setEnquiries([]);
     setFeedbackList([]);
   };
 
-  // Filtered Enquiries
+  // Filtered Enquiries (Search by name, mobile, ID, email, location; Filter by status, category, client type & date range)
   const filteredEnquiries = useMemo(() => {
     return enquiries.filter((item) => {
       const q = searchQuery.toLowerCase().trim();
+      const qDigits = q.replace(/[^0-9]/g, '');
+      const fullPhone = `${item.customer.countryCode || ''} ${item.customer.phone}`.toLowerCase();
+      const phoneDigits = fullPhone.replace(/[^0-9]/g, '');
+
       const matchesSearch =
         q === '' ||
         item.id.toLowerCase().includes(q) ||
         item.customer.name.toLowerCase().includes(q) ||
+        fullPhone.includes(q) ||
+        (qDigits.length >= 3 && phoneDigits.includes(qDigits)) ||
         item.customer.email.toLowerCase().includes(q) ||
-        item.projectTitle.toLowerCase().includes(q) ||
-        item.formattingStyle.toLowerCase().includes(q);
+        (item.customer.organization || '').toLowerCase().includes(q) ||
+        (item.customer.city || '').toLowerCase().includes(q) ||
+        (item.customer.state || '').toLowerCase().includes(q) ||
+        (item.customer.country || '').toLowerCase().includes(q) ||
+        (item.referralSource || '').toLowerCase().includes(q) ||
+        item.projectTitle.toLowerCase().includes(q);
 
       const matchesStatus = statusFilter === 'All' || item.status === statusFilter;
       const matchesCategory = categoryFilter === 'All' || item.selectedCategory === categoryFilter;
       const matchesCustomerType =
         customerTypeFilter === 'All' || item.customer.customerType === customerTypeFilter;
 
-      return matchesSearch && matchesStatus && matchesCategory && matchesCustomerType;
+      const createdDate = (item.submissionDate || '').slice(0, 10);
+      const matchesDateFrom = !dateFromFilter || (createdDate && createdDate >= dateFromFilter);
+      const matchesDateTo = !dateToFilter || (createdDate && createdDate <= dateToFilter);
+
+      return (
+        matchesSearch &&
+        matchesStatus &&
+        matchesCategory &&
+        matchesCustomerType &&
+        matchesDateFrom &&
+        matchesDateTo
+      );
     });
-  }, [enquiries, searchQuery, statusFilter, categoryFilter, customerTypeFilter]);
+  }, [
+    enquiries,
+    searchQuery,
+    statusFilter,
+    categoryFilter,
+    customerTypeFilter,
+    dateFromFilter,
+    dateToFilter,
+  ]);
+
+  // Enquiry KPI Summary Counters (Section 6)
+  const enquiryKPIs = useMemo(() => {
+    const total = enquiries.length;
+    const newCount = enquiries.filter((e) => e.status === 'New').length;
+    const contactedCount = enquiries.filter(
+      (e) =>
+        e.status === 'Contacted' ||
+        e.status === 'Under Review' ||
+        e.status === 'Quotation Sent'
+    ).length;
+    const inProgressCount = enquiries.filter((e) => e.status === 'In Progress').length;
+    const completedCount = enquiries.filter((e) => e.status === 'Completed').length;
+    const cancelledCount = enquiries.filter((e) => e.status === 'Cancelled').length;
+    return {
+      total,
+      newCount,
+      contactedCount,
+      inProgressCount,
+      completedCount,
+      cancelledCount,
+    };
+  }, [enquiries]);
 
   // Update Status in Table directly
   const handleStatusChange = async (enquiryId: string, newStatus: EnquiryStatus) => {
@@ -669,68 +780,88 @@ export const AdminDashboard: React.FC = () => {
     return { total, approved, pending, avgRating };
   }, [feedbackList]);
 
-  // CSV Export Functionality
+  // CSV / Excel-compatible UTF-8 Export Functionality
   const exportEnquiriesToCSV = () => {
-    if (enquiries.length === 0) {
-      alert('No enquiries to export.');
+    const recordsToExport = filteredEnquiries.length > 0 ? filteredEnquiries : enquiries;
+    if (recordsToExport.length === 0) {
+      showToast('No enquiries to export.', 'info');
       return;
     }
 
+    const esc = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+
     const headers = [
       'Enquiry ID',
-      'Date',
+      'Submitted Date & Time',
       'Customer Name',
       'Email',
-      'Phone',
-      'Organization',
+      'Country Code',
+      'Mobile Number',
+      'Institution / Company',
+      'Department',
+      'City',
+      'State',
+      'Country',
       'Customer Type',
       'Category',
       'Services',
       'Project Title',
-      'Formatting Style',
-      'Expected Delivery',
+      'Formatting / Tech Style',
+      'Output Format',
+      'Pages / Slides / Designs',
+      'Delivery Date',
+      'How Did You Find Us',
       'Status',
       'Budget',
       'Files Count',
       'Admin Notes',
     ];
 
-    const rows = enquiries.map((e) => [
-      `"${e.id}"`,
-      `"${new Date(e.submissionDate).toLocaleDateString()}"`,
-      `"${e.customer.name.replace(/"/g, '""')}"`,
-      `"${e.customer.email.replace(/"/g, '""')}"`,
-      `"${e.customer.phone.replace(/"/g, '""')}"`,
-      `"${(e.customer.organization || '').replace(/"/g, '""')}"`,
-      `"${e.customer.customerType}"`,
-      `"${e.selectedCategory}"`,
-      `"${e.selectedServices.join('; ')}"`,
-      `"${e.projectTitle.replace(/"/g, '""')}"`,
-      `"${e.formattingStyle}"`,
-      `"${e.expectedDelivery}"`,
-      `"${e.status}"`,
-      `"${e.budget || ''}"`,
-      `"${e.files.length}"`,
-      `"${(e.adminNotes || '').replace(/"/g, '""')}"`,
+    const rows = recordsToExport.map((e) => [
+      esc(e.id),
+      esc(new Date(e.submissionDate).toLocaleString()),
+      esc(e.customer.name),
+      esc(e.customer.email),
+      esc(e.customer.countryCode || ''),
+      esc(e.customer.phone),
+      esc(e.customer.organization || ''),
+      esc(e.customer.department || ''),
+      esc(e.customer.city || ''),
+      esc(e.customer.state || ''),
+      esc(e.customer.country || ''),
+      esc(e.customer.customerType),
+      esc(e.selectedCategory),
+      esc(e.selectedServices.join('; ')),
+      esc(e.projectTitle),
+      esc(e.formattingStyle),
+      esc(e.preferredOutputFormat),
+      esc(e.numberOfPages || ''),
+      esc(e.expectedDelivery),
+      esc(e.referralSource || ''),
+      esc(e.status),
+      esc(e.budget || ''),
+      esc(e.files.length),
+      esc(e.adminNotes || ''),
     ]);
 
-    const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
-
-    const encodedUri = encodeURI(csvContent);
+    const csvString = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
+    const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `EWD_Enquiries_Export_${new Date().toISOString().split('T')[0]}.csv`);
+    link.href = url;
+    link.download = `EWD_Enquiries_Export_${new Date().toISOString().split('T')[0]}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
   };
 
   const getStatusBadgeClass = (status: EnquiryStatus) => {
     switch (status) {
       case 'New':
         return 'bg-blue-50 text-blue-700 border-blue-200';
+      case 'Contacted':
+        return 'bg-indigo-50 text-indigo-700 border-indigo-200';
       case 'Under Review':
         return 'bg-purple-50 text-purple-700 border-purple-200';
       case 'Quotation Sent':
@@ -765,6 +896,7 @@ export const AdminDashboard: React.FC = () => {
 
     const statusCounts: Record<EnquiryStatus, number> = {
       'New': 0,
+      'Contacted': 0,
       'Under Review': 0,
       'Quotation Sent': 0,
       'In Progress': 0,
@@ -1074,7 +1206,7 @@ export const AdminDashboard: React.FC = () => {
     );
   }
 
-  // If NOT logged in, show secure Supabase Auth login card
+  // If NOT logged in, show secure Administrator Authentication Card (with Reset Password option)
   if (!isAuthenticated) {
     return (
       <div className="min-h-screen bg-[#F7F5F0] flex items-center justify-center px-4 py-16">
@@ -1089,17 +1221,18 @@ export const AdminDashboard: React.FC = () => {
 
           <div>
             <h1 className="text-2xl font-bold font-['Poppins',sans-serif] text-[#17283C]">
-              Admin Control Portal
+              {forgotPasswordMode ? 'Reset Admin Password' : 'Admin Control Portal'}
             </h1>
             <p className="text-xs text-[#5C6E82] mt-1">
-              Sign in with your Supabase Administrator Account
+              {forgotPasswordMode
+                ? 'Enter your administrator email to receive a secure reset link'
+                : 'Sign in with your authorized administrator credentials'}
             </p>
           </div>
 
           {!isSupabaseConfigured && (
             <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 p-3 rounded-xl text-left">
-              <strong>Setup Notice:</strong> Environment variables <code>VITE_SUPABASE_URL</code> and{' '}
-              <code>VITE_SUPABASE_ANON_KEY</code> are not configured yet on this deployment.
+              Authentication service is currently unavailable. Please try again later.
             </div>
           )}
 
@@ -1109,47 +1242,176 @@ export const AdminDashboard: React.FC = () => {
             </div>
           )}
 
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div className="text-left">
-              <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                Administrator Email
-              </label>
-              <input
-                type="email"
-                required
-                placeholder="Enter administrator email"
-                value={adminEmail}
-                onChange={(e) => setAdminEmail(e.target.value)}
-                className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm bg-[#F7F5F0]/50"
-              />
+          {authSuccessMsg && (
+            <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-3 rounded-xl text-left">
+              {authSuccessMsg}
             </div>
+          )}
 
-            <div className="text-left">
+          {forgotPasswordMode ? (
+            <form onSubmit={handlePasswordResetRequest} className="space-y-4">
+              <div className="text-left">
+                <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                  Administrator Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="Enter administrator email"
+                  value={adminEmail}
+                  onChange={(e) => setAdminEmail(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm bg-[#F7F5F0]/50"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full bg-[#17283C] hover:bg-[#20B6A3] text-white text-sm font-bold py-3.5 rounded-xl shadow-md transition-colors disabled:opacity-60"
+              >
+                {authLoading ? 'Sending Reset Link...' : 'Send Password Reset Link'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotPasswordMode(false);
+                  setAuthError('');
+                  setAuthSuccessMsg('');
+                }}
+                className="text-xs font-semibold text-[#20B6A3] hover:underline"
+              >
+                Back to Sign In
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div className="text-left">
+                <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                  Administrator Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="Enter administrator email"
+                  value={adminEmail}
+                  onChange={(e) => setAdminEmail(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm bg-[#F7F5F0]/50"
+                />
+              </div>
+
+              <div className="text-left">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-[#17283C]">Password</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotPasswordMode(true);
+                      setAuthError('');
+                      setAuthSuccessMsg('');
+                    }}
+                    className="text-[11px] font-semibold text-[#20B6A3] hover:underline"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+                <input
+                  type="password"
+                  required
+                  placeholder="Enter administrator password"
+                  value={adminPassword}
+                  onChange={(e) => setAdminPassword(e.target.value)}
+                  className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm bg-[#F7F5F0]/50"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={authLoading}
+                className="w-full bg-[#17283C] hover:bg-[#20B6A3] text-white text-sm font-bold py-3.5 rounded-xl shadow-md transition-colors disabled:opacity-60"
+              >
+                {authLoading ? 'Signing In...' : 'Sign In to Admin Portal'}
+              </button>
+            </form>
+          )}
+
+          <p className="text-[11px] text-gray-400">
+            Authorized personnel only. Protected by Role-Based Authentication &amp; Row Level Security.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Force mandatory password update on first login with a temporary password or recovery link
+  if (mustChangePassword) {
+    return (
+      <div className="min-h-screen bg-[#F7F5F0] flex items-center justify-center px-4 py-16">
+        <div className="bg-white rounded-3xl p-8 sm:p-10 shadow-2xl border border-gray-100 max-w-md w-full space-y-6">
+          <div className="text-center space-y-2">
+            <div className="w-12 h-12 rounded-2xl bg-[#17283C] text-[#20B6A3] flex items-center justify-center mx-auto">
+              <KeyRound className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold font-['Poppins',sans-serif] text-[#17283C]">
+              Change Temporary Password Required
+            </h1>
+            <p className="text-xs text-[#5C6E82]">
+              For security, please set a strong permanent administrator password before accessing customer enquiries.
+            </p>
+          </div>
+
+          {passwordUpdateError && (
+            <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 p-3 rounded-xl">
+              {passwordUpdateError}
+            </div>
+          )}
+
+          <form onSubmit={handleUpdateAdminPassword} className="space-y-4">
+            <div>
               <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                Password
+                New Strong Password
               </label>
               <input
                 type="password"
                 required
-                placeholder="Enter your Supabase admin password"
-                value={adminPassword}
-                onChange={(e) => setAdminPassword(e.target.value)}
+                placeholder="Min 8 chars, upper, lower, number & symbol"
+                value={newPasswordInput}
+                onChange={(e) => setNewPasswordInput(e.target.value)}
                 className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm bg-[#F7F5F0]/50"
               />
             </div>
 
-            <button
-              type="submit"
-              disabled={authLoading}
-              className="w-full bg-[#17283C] hover:bg-[#20B6A3] text-white text-sm font-bold py-3.5 rounded-xl shadow-md transition-colors disabled:opacity-60"
-            >
-              {authLoading ? 'Signing In...' : 'Sign In to Admin Portal'}
-            </button>
-          </form>
+            <div>
+              <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                Confirm New Password
+              </label>
+              <input
+                type="password"
+                required
+                placeholder="Re-enter new password"
+                value={confirmPasswordInput}
+                onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm bg-[#F7F5F0]/50"
+              />
+            </div>
 
-          <p className="text-[11px] text-gray-400">
-            Authorized personnel only. Protected by Supabase Authentication &amp; Row Level Security.
-          </p>
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="submit"
+                disabled={passwordUpdateLoading}
+                className="flex-1 bg-[#17283C] hover:bg-[#20B6A3] text-white text-sm font-bold py-3 rounded-xl shadow-md transition-colors disabled:opacity-60"
+              >
+                {passwordUpdateLoading ? 'Updating...' : 'Update Password & Continue'}
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="px-4 py-3 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-gray-50"
+              >
+                Logout
+              </button>
+            </div>
+          </form>
         </div>
       </div>
     );
@@ -1182,12 +1444,12 @@ export const AdminDashboard: React.FC = () => {
           </div>
 
           {/* Action buttons */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               onClick={reloadData}
               disabled={isLoadingData}
               className="px-3.5 py-2 rounded-xl bg-[#F7F5F0] hover:bg-gray-200 text-[#17283C] border border-gray-200 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-60"
-              title="Reload latest records from Supabase"
+              title="Reload latest records"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoadingData ? 'animate-spin' : ''}`} />
               <span>{isLoadingData ? 'Syncing...' : 'Refresh'}</span>
@@ -1196,10 +1458,23 @@ export const AdminDashboard: React.FC = () => {
             <button
               onClick={exportEnquiriesToCSV}
               className="px-3.5 py-2 rounded-xl bg-[#20B6A3] hover:bg-[#1aa392] text-xs font-bold text-white flex items-center gap-1.5 transition-colors shadow-sm"
-              title="Download spreadsheet of all customer enquiries"
+              title="Download Excel/CSV spreadsheet of filtered enquiries"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export CSV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setPasswordUpdateError('');
+                setShowChangePasswordModal(true);
+              }}
+              className="px-3.5 py-2 rounded-xl bg-white hover:bg-gray-100 text-[#17283C] border border-gray-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              title="Change Administrator Password"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-[#20B6A3]" />
+              <span>Password</span>
             </button>
 
             <button
@@ -1216,44 +1491,12 @@ export const AdminDashboard: React.FC = () => {
       {/* Main Container */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
         {dataError && (
-          <div className="bg-rose-50 border border-rose-200 text-rose-900 px-5 py-4 rounded-2xl space-y-3 text-xs shadow-sm">
-            <div className="flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 shrink-0 text-rose-600 mt-0.5" />
-              <div className="flex-1 space-y-1">
-                <strong className="block font-bold text-sm">Database Sync Issue</strong>
-                <span className="block">{dataError}</span>
-                {(dataError.includes('Could not find the table') || dataError.includes('schema cache')) && (
-                  <p className="text-rose-800/90 pt-1">
-                    One-time setup needed: copy the SQL script below, paste it into your Supabase SQL Editor, click <strong>Run</strong>, and then click <strong>Refresh</strong> above.
-                  </p>
-                )}
-              </div>
+          <div className="bg-rose-50 border border-rose-200 text-rose-900 px-5 py-4 rounded-2xl text-xs shadow-sm flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 shrink-0 text-rose-600 mt-0.5" />
+            <div>
+              <strong className="block font-bold text-sm">Data Synchronization Notice</strong>
+              <span className="block mt-0.5">{dataError}</span>
             </div>
-
-            {(dataError.includes('Could not find the table') || dataError.includes('schema cache')) && (
-              <div className="flex flex-wrap items-center gap-2.5 pl-8">
-                <button
-                  type="button"
-                  onClick={handleCopySetupSql}
-                  className="inline-flex items-center gap-1.5 bg-[#17283C] hover:bg-[#20B6A3] text-white font-bold px-4 py-2 rounded-xl transition-colors shadow-xs"
-                >
-                  {copiedSql ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedSql ? 'Copied Setup SQL!' : '1. Copy Complete Setup SQL'}</span>
-                </button>
-
-                {supabaseProjectRef && (
-                  <a
-                    href={`https://supabase.com/dashboard/project/${supabaseProjectRef}/sql/new`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 bg-white hover:bg-rose-100 text-[#17283C] border border-rose-300 font-bold px-4 py-2 rounded-xl transition-colors"
-                  >
-                    <span>2. Open Supabase SQL Editor</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                )}
-              </div>
-            )}
           </div>
         )}
         
@@ -1325,92 +1568,135 @@ export const AdminDashboard: React.FC = () => {
         {/* ======================================================== */}
         {activeTab === 'enquiries' && (
           <div className="space-y-6">
-            
-            {/* Filter & Search Bar with All Dropdowns Accessible */}
+
+            {/* 6 Required Status KPI Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {[
+                { label: 'Total Enquiries', value: enquiryKPIs.total, filter: 'All', accent: 'text-[#17283C] bg-white border-gray-200' },
+                { label: 'New Enquiries', value: enquiryKPIs.newCount, filter: 'New', accent: 'text-blue-700 bg-blue-50/70 border-blue-200' },
+                { label: 'Contacted Enquiries', value: enquiryKPIs.contactedCount, filter: 'Contacted', accent: 'text-indigo-700 bg-indigo-50/70 border-indigo-200' },
+                { label: 'In Progress', value: enquiryKPIs.inProgressCount, filter: 'In Progress', accent: 'text-teal-700 bg-teal-50/70 border-teal-200' },
+                { label: 'Completed', value: enquiryKPIs.completedCount, filter: 'Completed', accent: 'text-emerald-700 bg-emerald-50/70 border-emerald-200' },
+                { label: 'Cancelled', value: enquiryKPIs.cancelledCount, filter: 'Cancelled', accent: 'text-rose-700 bg-rose-50/70 border-rose-200' },
+              ].map((card) => (
+                <button
+                  key={card.label}
+                  type="button"
+                  onClick={() => setStatusFilter(card.filter)}
+                  className={`rounded-2xl p-4 border text-left transition-all hover:shadow-md ${card.accent} ${
+                    statusFilter === card.filter ? 'ring-2 ring-[#20B6A3]' : ''
+                  }`}
+                >
+                  <span className="text-[11px] font-semibold uppercase tracking-wide block opacity-80">
+                    {card.label}
+                  </span>
+                  <span className="text-2xl font-extrabold font-['Poppins',sans-serif] mt-1 block">
+                    {card.value}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Filter & Search Bar with Search by Name/Mobile + Category + Date Filters */}
             <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm border border-gray-100 space-y-4">
-              <div className="flex flex-col lg:flex-row items-center justify-between gap-4">
-                
+              <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+
                 {/* Search Input */}
                 <div className="relative w-full lg:max-w-md">
                   <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    placeholder="Search by Enquiry ID, Customer, email, title, style..."
+                    placeholder="Search by customer name, mobile number, ID, location..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#20B6A3] bg-[#F7F5F0]/50"
+                    className="w-full pl-10 pr-8 py-2.5 rounded-xl border border-gray-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#20B6A3] bg-[#F7F5F0]/50"
                   />
                   {searchQuery && (
                     <button
                       onClick={() => setSearchQuery('')}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   )}
                 </div>
 
-                {/* Dropdowns Row */}
-                <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
-                  {/* Status Dropdown */}
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-[#5C6E82] hidden sm:inline">Status:</span>
-                    <select
-                      value={statusFilter}
-                      onChange={(e) => setStatusFilter(e.target.value)}
-                      className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold bg-white text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3] shadow-sm cursor-pointer"
-                    >
-                      <option value="All">All Statuses</option>
-                      <option value="New">New</option>
-                      <option value="Under Review">Under Review</option>
-                      <option value="Quotation Sent">Quotation Sent</option>
-                      <option value="In Progress">In Progress</option>
-                      <option value="Completed">Completed</option>
-                      <option value="Cancelled">Cancelled</option>
-                    </select>
-                  </div>
+                {/* Dropdowns & Date Filters Row */}
+                <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    aria-label="Filter by Status"
+                    className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold bg-white text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3] shadow-xs cursor-pointer"
+                  >
+                    <option value="All">All Statuses</option>
+                    <option value="New">New</option>
+                    <option value="Contacted">Contacted</option>
+                    <option value="Under Review">Under Review</option>
+                    <option value="Quotation Sent">Quotation Sent</option>
+                    <option value="In Progress">In Progress</option>
+                    <option value="Completed">Completed</option>
+                    <option value="Cancelled">Cancelled</option>
+                  </select>
 
-                  {/* Category Dropdown */}
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-[#5C6E82] hidden sm:inline">Category:</span>
-                    <select
-                      value={categoryFilter}
-                      onChange={(e) => setCategoryFilter(e.target.value)}
-                      className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold bg-white text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3] shadow-sm cursor-pointer"
-                    >
-                      <option value="All">All Categories</option>
-                      <option value="Academic & Research Documentation">Academic &amp; Research</option>
-                      <option value="Graphic Design Services">Graphic Design</option>
-                      <option value="UI/UX & Digital Design Services">UI/UX &amp; Digital</option>
-                      <option value="Digital & Document Support Services">Digital Support</option>
-                    </select>
-                  </div>
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    aria-label="Filter by Service Category"
+                    className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold bg-white text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3] shadow-xs cursor-pointer"
+                  >
+                    <option value="All">All Categories</option>
+                    <option value="Academic & Research Documentation">Academic &amp; Research</option>
+                    <option value="Graphic Design Services">Graphic Design</option>
+                    <option value="UI/UX & Digital Design Services">UI/UX &amp; Digital</option>
+                    <option value="Website Development Services">Website Development</option>
+                    <option value="Digital & Document Support Services">Digital Support</option>
+                  </select>
 
-                  {/* Customer Type Dropdown (Dynamic) */}
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-[#5C6E82] hidden sm:inline">Client:</span>
-                    <select
-                      value={customerTypeFilter}
-                      onChange={(e) => setCustomerTypeFilter(e.target.value)}
-                      className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold bg-white text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3] shadow-sm cursor-pointer"
-                    >
-                      <option value="All">All Client Types</option>
-                      {customerTypes.map((ct) => (
-                        <option key={ct} value={ct}>
-                          {ct}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <select
+                    value={customerTypeFilter}
+                    onChange={(e) => setCustomerTypeFilter(e.target.value)}
+                    aria-label="Filter by Client Type"
+                    className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold bg-white text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3] shadow-xs cursor-pointer"
+                  >
+                    <option value="All">All Client Types</option>
+                    {customerTypes.map((ct) => (
+                      <option key={ct} value={ct}>
+                        {ct}
+                      </option>
+                    ))}
+                  </select>
 
-                  {/* Reset Filters button if any active */}
-                  {(statusFilter !== 'All' || categoryFilter !== 'All' || customerTypeFilter !== 'All' || searchQuery !== '') && (
+                  <input
+                    type="date"
+                    value={dateFromFilter}
+                    onChange={(e) => setDateFromFilter(e.target.value)}
+                    title="From Date"
+                    className="px-2.5 py-2 rounded-xl border border-gray-200 text-xs bg-white text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3]"
+                  />
+
+                  <input
+                    type="date"
+                    value={dateToFilter}
+                    onChange={(e) => setDateToFilter(e.target.value)}
+                    title="To Date"
+                    className="px-2.5 py-2 rounded-xl border border-gray-200 text-xs bg-white text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3]"
+                  />
+
+                  {(statusFilter !== 'All' ||
+                    categoryFilter !== 'All' ||
+                    customerTypeFilter !== 'All' ||
+                    searchQuery !== '' ||
+                    dateFromFilter !== '' ||
+                    dateToFilter !== '') && (
                     <button
                       onClick={() => {
                         setStatusFilter('All');
                         setCategoryFilter('All');
                         setCustomerTypeFilter('All');
                         setSearchQuery('');
+                        setDateFromFilter('');
+                        setDateToFilter('');
                       }}
                       className="px-2.5 py-1.5 text-xs text-rose-600 hover:text-rose-800 font-semibold"
                     >
@@ -1420,13 +1706,13 @@ export const AdminDashboard: React.FC = () => {
                 </div>
 
               </div>
-              
-              <div className="flex items-center justify-between text-xs text-[#5C6E82] pt-1 border-t border-gray-100">
+
+              <div className="flex items-center justify-between text-xs text-[#5C6E82] pt-2 border-t border-gray-100">
                 <span>
-                  Showing <strong className="text-[#17283C]">{filteredEnquiries.length}</strong> matching records
+                  Showing <strong className="text-[#17283C]">{filteredEnquiries.length}</strong> of {enquiries.length} enquiries
                 </span>
                 <span className="text-[11px] text-[#20B6A3] font-medium">
-                  💡 Status changes in table or modal update persistent database immediately.
+                  Status changes update the database immediately.
                 </span>
               </div>
             </div>
@@ -1438,11 +1724,11 @@ export const AdminDashboard: React.FC = () => {
                   <thead className="bg-[#17283C]/5 border-b border-gray-200/80 text-[#17283C] font-bold uppercase tracking-wider text-[11px]">
                     <tr>
                       <th className="py-4 px-5">Enquiry ID / Date</th>
-                      <th className="py-4 px-5">Customer Details</th>
+                      <th className="py-4 px-5">Customer &amp; Location</th>
                       <th className="py-4 px-5">Category &amp; Services</th>
                       <th className="py-4 px-5">Project Title</th>
-                      <th className="py-4 px-5">Format &amp; Style</th>
-                      <th className="py-4 px-5">Status (Dropdown)</th>
+                      <th className="py-4 px-5">Referral &amp; Deadline</th>
+                      <th className="py-4 px-5">Status</th>
                       <th className="py-4 px-5 text-right">Action</th>
                     </tr>
                   </thead>
@@ -1466,7 +1752,7 @@ export const AdminDashboard: React.FC = () => {
                             </span>
                           </td>
 
-                          {/* Customer */}
+                          {/* Customer & Country/State */}
                           <td className="py-3.5 px-5">
                             <div className="flex items-center gap-1.5">
                               <span className="font-semibold text-[#17283C]">
@@ -1477,17 +1763,22 @@ export const AdminDashboard: React.FC = () => {
                               </span>
                             </div>
                             <span className="text-[11px] text-[#20B6A3] block">
-                              {enq.customer.phone}
+                              {enq.customer.countryCode ? `${enq.customer.countryCode} ` : ''}{enq.customer.phone}
                             </span>
-                            <span className="text-[10px] text-gray-400 block truncate max-w-[150px]">
-                              {enq.customer.email}
-                            </span>
+                            {(enq.customer.state || enq.customer.country) && (
+                              <span className="text-[10px] text-[#5C6E82] flex items-center gap-1 mt-0.5">
+                                <MapPin className="w-2.5 h-2.5 text-[#F2A65A] shrink-0" />
+                                <span className="truncate max-w-[165px]">
+                                  {[enq.customer.city, enq.customer.state, enq.customer.country].filter(Boolean).join(', ')}
+                                </span>
+                              </span>
+                            )}
                           </td>
 
                           {/* Category & Services */}
                           <td className="py-3.5 px-5 max-w-[200px]">
                             <span className="text-[10px] uppercase font-bold text-[#5C6E82] block truncate">
-                              {enq.selectedCategory.split(' ')[0]}
+                              {enq.selectedCategory}
                             </span>
                             <span className="text-xs text-[#17283C] line-clamp-1">
                               {enq.selectedServices.join(', ')}
@@ -1507,13 +1798,13 @@ export const AdminDashboard: React.FC = () => {
                             )}
                           </td>
 
-                          {/* Format & Style */}
+                          {/* Referral & Deadline */}
                           <td className="py-3.5 px-5 whitespace-nowrap">
                             <span className="font-semibold text-[#17283C] block">
-                              {enq.formattingStyle}
+                              {enq.referralSource || 'Direct'}
                             </span>
-                            <span className="text-[10px] text-gray-400">
-                              {enq.preferredOutputFormat}
+                            <span className="text-[10px] text-gray-500">
+                              Due: {enq.expectedDelivery}
                             </span>
                           </td>
 
@@ -1529,6 +1820,7 @@ export const AdminDashboard: React.FC = () => {
                               )} focus:outline-none cursor-pointer`}
                             >
                               <option value="New">New</option>
+                              <option value="Contacted">Contacted</option>
                               <option value="Under Review">Under Review</option>
                               <option value="Quotation Sent">Quotation Sent</option>
                               <option value="In Progress">In Progress</option>
@@ -2523,14 +2815,13 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </form>
 
-              <div className="bg-[#F7F5F0] rounded-2xl p-4 border border-gray-200/80 text-xs text-[#263445] space-y-1.5">
+              <div className="bg-[#F7F5F0] rounded-2xl p-4 border border-gray-200/80 text-xs text-[#263445] space-y-1">
                 <div className="font-bold text-[#17283C] flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-[#20B6A3]" />
-                  <span>Server-Side API Connectors (Netlify Functions — No Keys Exposed in Browser)</span>
+                  <span>Protected Server-Side Delivery</span>
                 </div>
                 <p className="text-[11px] text-[#5C6E82] leading-relaxed">
-                  Direct FormSubmit Email alerts &amp; pre-filled WhatsApp messages work immediately without keys. To enable 100% silent background WhatsApp &amp; Resend API delivery, add private environment variables in{' '}
-                  <strong>Netlify &rarr; Site configuration &rarr; Environment variables</strong>: <code>CALLMEBOT_API_KEY</code> (free WhatsApp bot API), <code>WHATSAPP_WEBHOOK_URL</code> (Zapier/Make/Cloud API), or <code>RESEND_API_KEY</code>.
+                  Email and WhatsApp Business Cloud notifications are authenticated and dispatched on the secure server backend after enquiry storage verification.
                 </p>
               </div>
             </div>
@@ -3153,6 +3444,7 @@ export const AdminDashboard: React.FC = () => {
                     className="w-full px-3 py-2 rounded-xl border border-gray-300 font-semibold text-xs bg-white text-[#17283C] focus:ring-2 focus:ring-[#20B6A3]"
                   >
                     <option value="New">New</option>
+                    <option value="Contacted">Contacted</option>
                     <option value="Under Review">Under Review</option>
                     <option value="Quotation Sent">Quotation Sent</option>
                     <option value="In Progress">In Progress</option>
@@ -3190,7 +3482,7 @@ export const AdminDashboard: React.FC = () => {
             {/* Customer Details Block */}
             <div className="bg-[#F7F5F0] rounded-2xl p-4 border border-gray-200/80 space-y-2 text-xs">
               <h3 className="font-bold text-[#17283C] text-xs uppercase tracking-wider">
-                Customer Information
+                Customer &amp; Location Information
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[#263445]">
                 <div>Name: <strong>{selectedEnquiry.customer.name}</strong></div>
@@ -3199,10 +3491,34 @@ export const AdminDashboard: React.FC = () => {
                   Email: <a href={`mailto:${selectedEnquiry.customer.email}`} className="text-[#20B6A3] underline">{selectedEnquiry.customer.email}</a>
                 </div>
                 <div>
-                  Phone / WhatsApp: <a href={`https://wa.me/${selectedEnquiry.customer.phone.replace(/[^0-9]/g, '')}`} target="_blank" rel="noreferrer" className="text-[#20B6A3] underline">{selectedEnquiry.customer.phone}</a>
+                  Phone / WhatsApp:{' '}
+                  <a
+                    href={`https://wa.me/${normalizeWhatsAppPhone(
+                      `${selectedEnquiry.customer.countryCode || ''}${selectedEnquiry.customer.phone}`
+                    )}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[#20B6A3] underline"
+                  >
+                    {selectedEnquiry.customer.countryCode ? `${selectedEnquiry.customer.countryCode} ` : ''}
+                    {selectedEnquiry.customer.phone}
+                  </a>
                 </div>
                 {selectedEnquiry.customer.organization && (
-                  <div className="sm:col-span-2">Organization: <strong>{selectedEnquiry.customer.organization}</strong></div>
+                  <div>Institution / Company: <strong>{selectedEnquiry.customer.organization}</strong></div>
+                )}
+                {selectedEnquiry.customer.department && (
+                  <div>Department: <strong>{selectedEnquiry.customer.department}</strong></div>
+                )}
+                {(selectedEnquiry.customer.city || selectedEnquiry.customer.state || selectedEnquiry.customer.country) && (
+                  <div className="sm:col-span-2">
+                    Location:{' '}
+                    <strong>
+                      {[selectedEnquiry.customer.city, selectedEnquiry.customer.state, selectedEnquiry.customer.country]
+                        .filter(Boolean)
+                        .join(', ')}
+                    </strong>
+                  </div>
                 )}
               </div>
             </div>
@@ -3324,13 +3640,15 @@ export const AdminDashboard: React.FC = () => {
                   <span>WhatsApp Direct Response Desk</span>
                 </span>
                 <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-2 py-0.5 rounded-full">
-                  Client: {selectedEnquiry.customer.phone}
+                  Client: {selectedEnquiry.customer.countryCode ? `${selectedEnquiry.customer.countryCode} ` : ''}{selectedEnquiry.customer.phone}
                 </span>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <a
-                  href={`https://wa.me/${selectedEnquiry.customer.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                  href={`https://wa.me/${normalizeWhatsAppPhone(
+                    `${selectedEnquiry.customer.countryCode || ''}${selectedEnquiry.customer.phone}`
+                  )}?text=${encodeURIComponent(
                     generateAdminReplyMessage('quotation', selectedEnquiry.customer.name, selectedEnquiry.id, selectedEnquiry.projectTitle, { quotationAmount: selectedEnquiry.budget?.replace(/[^0-9]/g, '') || '' })
                   )}`}
                   target="_blank"
@@ -3343,7 +3661,9 @@ export const AdminDashboard: React.FC = () => {
                 </a>
 
                 <a
-                  href={`https://wa.me/${selectedEnquiry.customer.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                  href={`https://wa.me/${normalizeWhatsAppPhone(
+                    `${selectedEnquiry.customer.countryCode || ''}${selectedEnquiry.customer.phone}`
+                  )}?text=${encodeURIComponent(
                     generateAdminReplyMessage('confirmation', selectedEnquiry.customer.name, selectedEnquiry.id, selectedEnquiry.projectTitle)
                   )}`}
                   target="_blank"
@@ -3355,7 +3675,9 @@ export const AdminDashboard: React.FC = () => {
                 </a>
 
                 <a
-                  href={`https://wa.me/${selectedEnquiry.customer.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                  href={`https://wa.me/${normalizeWhatsAppPhone(
+                    `${selectedEnquiry.customer.countryCode || ''}${selectedEnquiry.customer.phone}`
+                  )}?text=${encodeURIComponent(
                     generateAdminReplyMessage('in_progress', selectedEnquiry.customer.name, selectedEnquiry.id, selectedEnquiry.projectTitle)
                   )}`}
                   target="_blank"
@@ -3367,7 +3689,9 @@ export const AdminDashboard: React.FC = () => {
                 </a>
 
                 <a
-                  href={`https://wa.me/${selectedEnquiry.customer.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                  href={`https://wa.me/${normalizeWhatsAppPhone(
+                    `${selectedEnquiry.customer.countryCode || ''}${selectedEnquiry.customer.phone}`
+                  )}?text=${encodeURIComponent(
                     generateAdminReplyMessage('completed', selectedEnquiry.customer.name, selectedEnquiry.id, selectedEnquiry.projectTitle)
                   )}`}
                   target="_blank"
@@ -3379,7 +3703,9 @@ export const AdminDashboard: React.FC = () => {
                 </a>
 
                 <a
-                  href={`https://wa.me/${selectedEnquiry.customer.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                  href={`https://wa.me/${normalizeWhatsAppPhone(
+                    `${selectedEnquiry.customer.countryCode || ''}${selectedEnquiry.customer.phone}`
+                  )}?text=${encodeURIComponent(
                     `Hello ${selectedEnquiry.customer.name}, regarding your Easy Way Documenting enquiry ${selectedEnquiry.id} for "${selectedEnquiry.projectTitle}":`
                   )}`}
                   target="_blank"
@@ -3409,6 +3735,84 @@ export const AdminDashboard: React.FC = () => {
                 Close Modal
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ======================================================== */}
+      {/* CHANGE ADMIN PASSWORD MODAL                              */}
+      {/* ======================================================== */}
+      {showChangePasswordModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-[#20B6A3]" />
+                <h3 className="text-lg font-bold font-['Poppins',sans-serif] text-[#17283C]">
+                  Change Admin Password
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChangePasswordModal(false)}
+                className="text-gray-400 hover:text-gray-600 p-1 rounded-full hover:bg-gray-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {passwordUpdateError && (
+              <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 p-3 rounded-xl">
+                {passwordUpdateError}
+              </div>
+            )}
+
+            <form onSubmit={handleUpdateAdminPassword} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                  New Strong Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  placeholder="Min 8 chars, upper, lower, number & symbol"
+                  value={newPasswordInput}
+                  onChange={(e) => setNewPasswordInput(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm bg-[#F7F5F0]/50"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                  Confirm New Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  placeholder="Re-enter new password"
+                  value={confirmPasswordInput}
+                  onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm bg-[#F7F5F0]/50"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowChangePasswordModal(false)}
+                  className="px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={passwordUpdateLoading}
+                  className="px-5 py-2.5 rounded-xl bg-[#17283C] hover:bg-[#20B6A3] text-white text-xs font-bold transition-colors disabled:opacity-50"
+                >
+                  {passwordUpdateLoading ? 'Updating...' : 'Update Password'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

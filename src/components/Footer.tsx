@@ -32,7 +32,7 @@ export const Footer: React.FC = () => {
             {/* Social & Messaging Icons */}
             <div className="flex items-center gap-3 pt-2">
               <a
-                href="https://wa.me/918667539573"
+                href="https://wa.me/919884215538"
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Chat on WhatsApp"
@@ -154,31 +154,31 @@ export const Footer: React.FC = () => {
             <ul className="space-y-3 text-sm">
               <li>
                 <a
-                  href="tel:+918667539573"
+                  href="tel:+919884215538"
                   className="flex items-center gap-2.5 text-[#5C6E82] hover:text-[#20B6A3] transition-colors group"
                 >
                   <Phone className="w-4 h-4 text-[#20B6A3] shrink-0" />
-                  <span>86675 39573</span>
+                  <span>+91 98842 15538</span>
                 </a>
               </li>
               <li>
                 <a
-                  href="https://wa.me/918667539573"
+                  href="https://wa.me/919884215538"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-2.5 text-[#5C6E82] hover:text-[#20B6A3] transition-colors"
                 >
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>WhatsApp: 86675 39573</span>
+                  <span>WhatsApp: +91 98842 15538</span>
                 </a>
               </li>
               <li>
                 <a
                   href="mailto:easywaydocumenting@gmail.com"
-                  className="flex items-start gap-2.5 text-[#5C6E82] hover:text-[#20B6A3] transition-colors"
+                  className="flex items-center gap-2 text-[#5C6E82] hover:text-[#20B6A3] transition-colors"
                 >
-                  <Mail className="w-4 h-4 text-[#20B6A3] shrink-0 mt-0.5" />
-                  <span className="break-all text-xs">easywaydocumenting@gmail.com</span>
+                  <Mail className="w-4 h-4 text-[#20B6A3] shrink-0" />
+                  <span className="text-[11px] lg:text-xs whitespace-nowrap">easywaydocumenting@gmail.com</span>
                 </a>
               </li>
               <li>
@@ -210,7 +210,7 @@ export const Footer: React.FC = () => {
         </div>
 
         {/* Bottom bar */}
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5C6E82]">
+        <div className="pt-8 pb-6 sm:pb-2 sm:pr-20 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5C6E82]">
           <p>© 2026 Easy Way Documenting. All Rights Reserved.</p>
           <div className="flex items-center gap-6">
             <Link to="/about" className="hover:text-[#17283C] transition-colors">Privacy Policy</Link>

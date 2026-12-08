@@ -1,10 +1,10 @@
 /**
- * Easy Way Documenting (EWD) - WhatsApp Direct Notification Utility
- * Default Submission Notification Number: +91 86675 39573
+ * Easy Way Documenting (EWD) - WhatsApp Notification & Reply Templates Utility
+ * Official Business WhatsApp Number: +91 98842 15538
  */
 
-export const EWD_WHATSAPP_NUMBER = '918667539573';
-export const EWD_DISPLAY_PHONE = '+91 86675 39573';
+export const EWD_WHATSAPP_NUMBER = '919884215538';
+export const EWD_DISPLAY_PHONE = '+91 98842 15538';
 export const EWD_ADMIN_EMAIL = 'easywaydocumenting@gmail.com';
 
 export interface NotificationFileSummary {
@@ -17,9 +17,14 @@ export interface NotificationFileSummary {
 export interface WhatsAppNotificationPayload {
   enquiryId: string;
   customerName: string;
+  countryCode?: string;
   customerPhone: string;
   customerEmail: string;
   organization?: string;
+  department?: string;
+  city?: string;
+  state?: string;
+  country?: string;
   customerType: string;
   selectedCategory: string;
   selectedServices: string[];
@@ -30,70 +35,52 @@ export interface WhatsAppNotificationPayload {
   budget?: string;
   numberOfPages?: string;
   referenceLinks?: string;
+  referralSource?: string;
   filesCount: number;
   files?: NotificationFileSummary[];
   adminLink?: string;
   requirements: string;
   additionalInstructions?: string;
+  submissionDate?: string;
 }
 
 /**
- * Generates formatted WhatsApp notification message sent to EWD Admin (8667539573)
+ * Generates exact formatted WhatsApp notification message for Admin (+91 98842 15538)
  */
 export const generateEnquiryWhatsAppMessage = (data: WhatsAppNotificationPayload): string => {
-  const servicesList =
-    data.selectedServices.length > 0
-      ? data.selectedServices.map((s) => `  • ${s}`).join('\n')
-      : '  • Custom Documentation Service';
+  const servicesLabel =
+    data.selectedServices.length > 0 ? data.selectedServices.join(', ') : data.selectedCategory;
 
-  const fileDetailsList =
-    data.files && data.files.length > 0
-      ? data.files
-          .map(
-            (f, idx) =>
-              `  ${idx + 1}. ${f.fileName} (${(f.fileSize / 1024).toFixed(1)} KB • ${f.fileCategory.replace('_', ' ')})`
-          )
-          .join('\n')
-      : '  • No direct files uploaded';
+  const fullPhone = data.countryCode
+    ? `${data.countryCode} ${data.customerPhone}`.trim()
+    : data.customerPhone;
 
   const lines = [
-    `✨ *NEW PROJECT ENQUIRY — EASY WAY DOCUMENTING* ✨`,
-    `━━━━━━━━━━━━━━━━━━━━━━━━━`,
-    `📋 *Enquiry ID:* \`${data.enquiryId}\``,
-    `👤 *Client Name:* ${data.customerName}`,
-    `📞 *Client Phone:* ${data.customerPhone}`,
-    `✉️ *Client Email:* ${data.customerEmail}`,
-    data.organization ? `🏛️ *Institution/Org:* ${data.organization}` : null,
-    `🎓 *Client Type:* ${data.customerType}`,
+    `NEW CUSTOMER ENQUIRY – EASYWAY DOCUMENTING`,
     ``,
-    `🏷️ *Category:* ${data.selectedCategory}`,
-    `🎯 *Selected Services:*`,
-    servicesList,
+    `Enquiry ID: ${data.enquiryId}`,
+    `Name: ${data.customerName}`,
+    `Mobile: ${fullPhone}`,
+    `Email: ${data.customerEmail}`,
+    `College: ${data.organization || 'Not specified'}`,
+    data.department ? `Department: ${data.department}` : null,
+    `City: ${data.city || 'Not specified'}`,
+    `State: ${data.state || 'Not specified'}`,
+    `Country: ${data.country || 'Not specified'}`,
+    `Service: ${servicesLabel}`,
+    `Project: ${data.projectTitle}`,
+    `Deadline: ${data.expectedDelivery}`,
+    `How did you find us?: ${data.referralSource || 'Not specified'}`,
     ``,
-    `📝 *Project Title:* ${data.projectTitle}`,
-    `📐 *Formatting Style:* ${data.formattingStyle}`,
-    `📦 *Output Format:* ${data.preferredOutputFormat}`,
-    `📅 *Target Delivery:* ${data.expectedDelivery}`,
-    data.numberOfPages ? `📄 *Volume / Pages:* ${data.numberOfPages}` : null,
-    data.budget ? `💰 *Budget:* ${data.budget}` : null,
-    ``,
-    `📂 *Uploaded Files (${data.filesCount}):*`,
-    fileDetailsList,
-    data.referenceLinks ? `🔗 *Drive/Cloud Link:* ${data.referenceLinks}` : null,
-    ``,
-    `💬 *Requirements & Brief:*`,
-    `"${data.requirements.trim()}"`,
-    data.additionalInstructions ? `\n📌 *Extra Notes:* ${data.additionalInstructions.trim()}` : null,
-    data.adminLink ? `\n🔐 *Download Files in Admin Panel:*\n${data.adminLink}` : null,
-    `━━━━━━━━━━━━━━━━━━━━━━━━━`,
-    `⚡ *Submitted via Easy Way Documenting Web Portal*`,
+    `Please check the admin panel for complete details and uploaded files.`,
+    data.adminLink ? `Admin Panel: ${data.adminLink}` : null,
   ];
 
   return lines.filter((line) => line !== null).join('\n');
 };
 
 /**
- * Builds direct WhatsApp URL ensuring country code if 10-digit Indian number
+ * Normalizes a phone number to international digits without '+' for WhatsApp links/API
  */
 export const normalizeWhatsAppPhone = (phone: string): string => {
   const digits = phone.replace(/[^0-9]/g, '');
@@ -107,9 +94,6 @@ export const buildWhatsAppUrl = (phone: string, message: string): string => {
   return `https://wa.me/${cleanPhone}?text=${encoded}`;
 };
 
-/**
- * Pre-formatted templates for Admin replying to Client via WhatsApp
- */
 export type AdminWhatsAppTemplateType =
   | 'quotation'
   | 'confirmation'
@@ -127,43 +111,41 @@ export const generateAdminReplyMessage = (
   switch (type) {
     case 'quotation':
       return [
-        `Hello ${clientName}! 👋`,
+        `Hello ${clientName}!`,
         `Thank you for reaching out to *Easy Way Documenting*.`,
         ``,
         `We have reviewed your project enquiry *${enquiryId}* for:`,
-        `📄 *"${projectTitle}"*`,
+        `*"${projectTitle}"*`,
         ``,
         extra?.quotationAmount
-          ? `💰 *Estimated Quotation:* ₹${extra.quotationAmount}`
-          : `💰 We have prepared your customized quotation.`,
-        extra?.notes ? `📌 *Notes:* ${extra.notes}` : '',
+          ? `Estimated Quotation: Rs.${extra.quotationAmount}`
+          : `We have prepared your customized quotation.`,
+        extra?.notes ? `Notes: ${extra.notes}` : '',
         ``,
-        `Shall we proceed with allocating our senior documentation specialist? Let us know your confirmation.`,
+        `Shall we proceed with allocating our specialist? Let us know your confirmation.`,
         ``,
-        `Best regards,\n*Easy Way Documenting Team*\n📞 86675 39573`,
+        `Best regards,\n*Easy Way Documenting Team*\n+91 98842 15538`,
       ]
         .filter(Boolean)
         .join('\n');
 
     case 'confirmation':
       return [
-        `Hello ${clientName}! ✅`,
-        `Your order for *${enquiryId}* ("${projectTitle}") has been successfully confirmed and scheduled with our expert team.`,
+        `Hello ${clientName}!`,
+        `Your order for *${enquiryId}* ("${projectTitle}") has been confirmed and scheduled with our team.`,
         ``,
-        `We will adhere strictly to your required formatting guidelines and timeline.`,
-        `We will keep you updated on progress!`,
+        `We will follow your guidelines and target timeline strictly and keep you updated.`,
         ``,
         `Warm regards,\n*Easy Way Documenting Team*`,
       ].join('\n');
 
     case 'in_progress':
       return [
-        `Hello ${clientName}! ⏳`,
+        `Hello ${clientName}!`,
         `Quick update regarding your project *${enquiryId}* ("${projectTitle}"):`,
-        `Our specialists are actively drafting and formatting your documentation according to the required standards.`,
-        extra?.notes ? `\n📌 *Status Update:* ${extra.notes}` : '',
+        `Our specialists are actively working on your project according to the required standards.`,
+        extra?.notes ? `\nStatus Update: ${extra.notes}` : '',
         ``,
-        `Everything is on track for your requested delivery.`,
         `Warm regards,\n*Easy Way Documenting Team*`,
       ]
         .filter(Boolean)
@@ -171,26 +153,24 @@ export const generateAdminReplyMessage = (
 
     case 'needs_info':
       return [
-        `Hello ${clientName}! 📋`,
+        `Hello ${clientName}!`,
         `Regarding your enquiry *${enquiryId}* ("${projectTitle}"):`,
-        `Our review team needs a quick clarification or additional reference files to proceed with exact accuracy.`,
-        extra?.notes ? `\n📌 *Needed:* ${extra.notes}` : '',
+        `Our review team needs a quick clarification or reference file to proceed accurately.`,
+        extra?.notes ? `\nNeeded: ${extra.notes}` : '',
         ``,
-        `Could you please share the details here on WhatsApp?`,
-        `Thank you!\n*Easy Way Documenting Team*`,
+        `Please share the details here.\n*Easy Way Documenting Team*`,
       ]
         .filter(Boolean)
         .join('\n');
 
     case 'completed':
       return [
-        `Hello ${clientName}! 🎉`,
-        `Great news! Your project *${enquiryId}* ("${projectTitle}") is completed and verified against all quality checks.`,
+        `Hello ${clientName}!`,
+        `Great news! Your project *${enquiryId}* ("${projectTitle}") is completed and ready for delivery.`,
         ``,
-        `The finalized document and source files have been prepared for delivery.`,
-        `Please let us know if you require any minor adjustments or additions.`,
+        `Please let us know if you need any final adjustments.`,
         ``,
-        `Thank you for trusting *Easy Way Documenting*!`,
+        `Thank you for choosing *Easy Way Documenting*!`,
       ].join('\n');
 
     default:

@@ -4,8 +4,13 @@ export interface Customer {
   id: string;
   name: string;
   email: string;
+  countryCode?: string;
   phone: string;
   organization?: string;
+  department?: string;
+  city?: string;
+  state?: string;
+  country?: string;
   customerType: 'Student' | 'Research Scholar' | 'Faculty' | 'Institution' | 'Business' | 'Individual';
   createdAt: string;
 }
@@ -31,7 +36,14 @@ export interface StagedUploadInput {
   category: 'raw_content' | 'reference_template' | 'additional_ref';
 }
 
-export type EnquiryStatus = 'New' | 'Under Review' | 'Quotation Sent' | 'In Progress' | 'Completed' | 'Cancelled';
+export type EnquiryStatus =
+  | 'New'
+  | 'Contacted'
+  | 'Under Review'
+  | 'Quotation Sent'
+  | 'In Progress'
+  | 'Completed'
+  | 'Cancelled';
 
 export interface ProjectEnquiry {
   id: string; // e.g. EWD-2026-8942
@@ -91,8 +103,13 @@ export const mapRowToEnquiry = (row: any): ProjectEnquiry => ({
     id: row.customer_id || `CUST-${row.id}`,
     name: row.customer_name || '',
     email: row.customer_email || '',
+    countryCode: row.country_code || undefined,
     phone: row.customer_phone || '',
     organization: row.organization || undefined,
+    department: row.department || undefined,
+    city: row.city || undefined,
+    state: row.state || undefined,
+    country: row.country || undefined,
     customerType: (row.customer_type as Customer['customerType']) || 'Individual',
     createdAt: row.created_at || new Date().toISOString(),
   },
@@ -152,18 +169,27 @@ export const getStoredEnquiries = async (): Promise<ProjectEnquiry[]> => {
   return (data || []).map(mapRowToEnquiry);
 };
 
+export interface SaveEnquiryResult {
+  success: boolean;
+  enquiryId: string;
+  uploadedFiles: UploadedFileRecord[];
+  submissionDate?: string;
+  error?: string;
+}
+
 /**
  * Save a new project enquiry and upload attached files to private Supabase Storage
  */
 export const saveProjectEnquiry = async (
   enquiryData: Omit<ProjectEnquiry, 'id' | 'submissionDate' | 'status'>,
   stagedUploads: StagedUploadInput[] = []
-): Promise<{ success: boolean; enquiryId: string; error?: string }> => {
+): Promise<SaveEnquiryResult> => {
   if (!isSupabaseConfigured) {
     return {
       success: false,
       enquiryId: '',
-      error: 'Database is not configured. Please add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Netlify.',
+      uploadedFiles: [],
+      error: 'Database service is not configured yet.',
     };
   }
 
@@ -194,8 +220,9 @@ export const saveProjectEnquiry = async (
         return {
           success: false,
           enquiryId: '',
+          uploadedFiles: [],
           error: isBucketMissing
-            ? `Storage bucket "enquiry-files" does not exist in Supabase yet. Please open Supabase Dashboard -> Storage -> New bucket, name it "enquiry-files", or run supabase_setup.sql in SQL Editor.`
+            ? 'File upload storage bucket is not initialized yet. Please contact the administrator.'
             : `File upload failed for "${item.name}": ${uploadError.message}`,
         };
       }
@@ -212,40 +239,82 @@ export const saveProjectEnquiry = async (
       });
     }
 
-    // 2. Insert project enquiry row into Supabase PostgreSQL
-    const { error: insertError } = await supabase.from('project_enquiries').insert([
+    const baseRow = {
+      id: generatedId,
+      customer_id: enquiryData.customerId,
+      customer_name: enquiryData.customer.name,
+      customer_email: enquiryData.customer.email,
+      customer_phone: enquiryData.customer.phone,
+      organization: enquiryData.customer.organization || null,
+      customer_type: enquiryData.customer.customerType,
+      selected_category: enquiryData.selectedCategory,
+      selected_services: enquiryData.selectedServices,
+      project_title: enquiryData.projectTitle,
+      requirements: enquiryData.requirements,
+      number_of_pages: enquiryData.numberOfPages || null,
+      formatting_style: enquiryData.formattingStyle,
+      expected_delivery: enquiryData.expectedDelivery,
+      preferred_format: enquiryData.preferredOutputFormat,
+      additional_instructions: enquiryData.additionalInstructions || null,
+      reference_links: enquiryData.referenceLinks || null,
+      budget: enquiryData.budget || null,
+      referral_source: enquiryData.referralSource || null,
+      files: uploadedFileRecords,
+      status: 'New',
+      admin_notes: null,
+      created_at: submissionDate,
+    };
+
+    // 2. Insert project enquiry row into Supabase PostgreSQL (with extended location/department columns)
+    let { error: insertError } = await supabase.from('project_enquiries').insert([
       {
-        id: generatedId,
-        customer_id: enquiryData.customerId,
-        customer_name: enquiryData.customer.name,
-        customer_email: enquiryData.customer.email,
-        customer_phone: enquiryData.customer.phone,
-        organization: enquiryData.customer.organization || null,
-        customer_type: enquiryData.customer.customerType,
-        selected_category: enquiryData.selectedCategory,
-        selected_services: enquiryData.selectedServices,
-        project_title: enquiryData.projectTitle,
-        requirements: enquiryData.requirements,
-        number_of_pages: enquiryData.numberOfPages || null,
-        formatting_style: enquiryData.formattingStyle,
-        expected_delivery: enquiryData.expectedDelivery,
-        preferred_format: enquiryData.preferredOutputFormat,
-        additional_instructions: enquiryData.additionalInstructions || null,
-        reference_links: enquiryData.referenceLinks || null,
-        budget: enquiryData.budget || null,
-        referral_source: enquiryData.referralSource || null,
-        files: uploadedFileRecords,
-        status: 'New',
-        admin_notes: null,
-        created_at: submissionDate,
+        ...baseRow,
+        country_code: enquiryData.customer.countryCode || '+91',
+        department: enquiryData.customer.department || null,
+        city: enquiryData.customer.city || null,
+        state: enquiryData.customer.state || null,
+        country: enquiryData.customer.country || null,
       },
     ]);
+
+    // Safe fallback if v2 columns have not been applied yet on Supabase so submissions still succeed
+    if (
+      insertError &&
+      (insertError.code === '42703' ||
+        insertError.message?.toLowerCase().includes('column') ||
+        insertError.message?.toLowerCase().includes('schema cache'))
+    ) {
+      const locationMeta = [
+        enquiryData.customer.department ? `Department: ${enquiryData.customer.department}` : null,
+        enquiryData.customer.city ? `City: ${enquiryData.customer.city}` : null,
+        enquiryData.customer.state ? `State: ${enquiryData.customer.state}` : null,
+        enquiryData.customer.country ? `Country: ${enquiryData.customer.country}` : null,
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
+      const combinedNotes = [enquiryData.additionalInstructions, locationMeta]
+        .filter(Boolean)
+        .join('\n');
+
+      const retry = await supabase.from('project_enquiries').insert([
+        {
+          ...baseRow,
+          customer_phone: enquiryData.customer.countryCode
+            ? `${enquiryData.customer.countryCode} ${enquiryData.customer.phone}`
+            : enquiryData.customer.phone,
+          additional_instructions: combinedNotes || null,
+        },
+      ]);
+      insertError = retry.error;
+    }
 
     if (insertError) {
       console.error('Supabase insert error:', insertError);
       return {
         success: false,
         enquiryId: '',
+        uploadedFiles: [],
         error: `Failed to save enquiry: ${insertError.message}`,
       };
     }
@@ -269,10 +338,20 @@ export const saveProjectEnquiry = async (
       }
     }
 
-    return { success: true, enquiryId: generatedId };
+    return {
+      success: true,
+      enquiryId: generatedId,
+      uploadedFiles: uploadedFileRecords,
+      submissionDate,
+    };
   } catch (error: any) {
     console.error('Error saving project enquiry:', error);
-    return { success: false, enquiryId: '', error: error?.message || 'Failed to submit enquiry' };
+    return {
+      success: false,
+      enquiryId: '',
+      uploadedFiles: [],
+      error: error?.message || 'Failed to submit enquiry',
+    };
   }
 };
 

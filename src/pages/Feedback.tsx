@@ -172,18 +172,20 @@ export const Feedback: React.FC = () => {
   return (
     <div className="space-y-16 pb-20">
       {/* Header with gentle floating pill */}
-      <section className="bg-[#17283C] text-white py-14 text-center">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl mx-auto space-y-3">
-          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[#20B6A3] bg-white/10 px-3.5 py-1.5 rounded-full animate-float-smooth">
-            <Sparkles className="w-3.5 h-3.5 text-[#F2A65A]" />
-            <span>Customer Experience &amp; Reviews</span>
+      <section className="bg-[#17283C] text-white py-14 sm:py-16 text-center">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="max-w-3xl mx-auto space-y-3">
+            <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[#20B6A3] bg-white/10 px-3.5 py-1.5 rounded-full animate-float-smooth">
+              <Sparkles className="w-3.5 h-3.5 text-[#F2A65A]" />
+              <span>Customer Experience &amp; Reviews</span>
+            </div>
+            <h1 className="text-3xl sm:text-5xl font-extrabold font-['Poppins',sans-serif] tracking-tight">
+              Your Feedback Helps Us Improve.
+            </h1>
+            <p className="text-gray-300 text-sm sm:text-base leading-relaxed">
+              We value your honest opinion. Share your experience with our formatting, design, or turnaround time to help us elevate our standards.
+            </p>
           </div>
-          <h1 className="text-3xl sm:text-5xl font-extrabold font-['Poppins',sans-serif] tracking-tight">
-            Your Feedback Helps Us Improve.
-          </h1>
-          <p className="text-gray-300 text-sm sm:text-base leading-relaxed">
-            We value your honest opinion. Share your experience with our formatting, design, or turnaround time to help us elevate our standards.
-          </p>
         </div>
       </section>
 

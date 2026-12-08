@@ -79,10 +79,10 @@ export const NavBar: React.FC = () => {
           </div>
 
           {/* Mobile Hamburger Button */}
-          <div className="flex items-center gap-2 md:hidden">
+          <div className="flex items-center gap-2 md:hidden shrink-0">
             <Link
               to="/submit"
-              className="bg-[#20B6A3] active:scale-95 text-white text-xs font-bold px-3.5 py-2 rounded-full shadow-xs"
+              className="hidden sm:inline-flex bg-[#20B6A3] active:scale-95 text-white text-xs font-bold px-3.5 py-2 rounded-full shadow-xs whitespace-nowrap"
             >
               Get Started
             </Link>
@@ -90,7 +90,7 @@ export const NavBar: React.FC = () => {
             <button
               onClick={() => setIsOpen(!isOpen)}
               type="button"
-              className="p-2 rounded-lg text-[#17283C] hover:bg-gray-100 focus:outline-none transition-colors"
+              className="p-2 rounded-lg text-[#17283C] hover:bg-gray-100 focus:outline-none transition-colors shrink-0"
               aria-label="Toggle Navigation Menu"
             >
               {isOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
@@ -120,8 +120,8 @@ export const NavBar: React.FC = () => {
           })}
           <div className="pt-3 border-t border-gray-100 flex items-center justify-between px-2 text-xs text-[#5C6E82]">
             <span>Easy Way Documenting</span>
-            <a href="https://wa.me/918667539573" target="_blank" rel="noreferrer" className="text-[#20B6A3] font-semibold hover:underline">
-              WhatsApp: 86675 39573
+            <a href="https://wa.me/919884215538" target="_blank" rel="noreferrer" className="text-[#20B6A3] font-semibold hover:underline">
+              WhatsApp: +91 98842 15538
             </a>
           </div>
         </div>
