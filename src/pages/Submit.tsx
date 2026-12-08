@@ -4,6 +4,7 @@ import {
   SERVICE_CATEGORIES,
   type ServiceItem,
 } from '../data/servicesData';
+import { getCategoryProfileByNameOrId } from '../data/categoryFormProfiles';
 import {
   saveProjectEnquiry,
   type UploadedFileRecord,
@@ -111,6 +112,8 @@ export const Submit: React.FC = () => {
   const [additionalComments, setAdditionalComments] = useState('');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
+  const [showOptionalPreferences, setShowOptionalPreferences] = useState(false);
+
   // Status & Submission States
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionSuccess, setSubmissionSuccess] = useState(false);
@@ -120,6 +123,12 @@ export const Submit: React.FC = () => {
   const [copiedId, setCopiedId] = useState(false);
 
   const todayIso = getTodayIsoDate();
+  const activeCategoryProfile = getCategoryProfileByNameOrId(selectedCategory);
+  const activeStyleOptions = activeCategoryProfile.styleOptions || formattingStyles;
+  const activeOutputOptions =
+    activeCategoryProfile.outputOptions.length > 0
+      ? activeCategoryProfile.outputOptions
+      : outputFormats;
 
   const clearFieldError = (field: string) => {
     setErrorMessage('');
@@ -169,8 +178,6 @@ export const Submit: React.FC = () => {
         setNotificationWhatsApp(cfg.notificationSettings.whatsappNumber);
       }
       if (cfg.customerTypes.length > 0) setCustomerType((prev) => (cfg.customerTypes.includes(prev) ? prev : cfg.customerTypes[0]));
-      if (cfg.formattingStyles.length > 0) setFormattingStyle((prev) => (cfg.formattingStyles.includes(prev) ? prev : cfg.formattingStyles[0]));
-      if (cfg.outputFormats.length > 0) setPreferredOutputFormat((prev) => (cfg.outputFormats.includes(prev) ? prev : cfg.outputFormats[0]));
       if (cfg.referralSources.length > 0) setReferralSource((prev) => (cfg.referralSources.includes(prev) ? prev : cfg.referralSources[0]));
     });
   }, []);
@@ -181,14 +188,46 @@ export const Submit: React.FC = () => {
       setSelectedServices((prev) => [...prev, preSelectedService]);
     }
     if (preSelectedCategory) {
-      const matchedCat = SERVICE_CATEGORIES.find(
-        (c) =>
-          c.name.toLowerCase() === preSelectedCategory.toLowerCase() ||
-          c.id.toLowerCase() === preSelectedCategory.toLowerCase()
+      const profile = getCategoryProfileByNameOrId(preSelectedCategory);
+      setSelectedCategory(profile.categoryName);
+      setFormattingStyle(
+        profile.styleOptions ? profile.defaultStyle : formattingStyles[0] || profile.defaultStyle
       );
-      setSelectedCategory(matchedCat ? matchedCat.name : preSelectedCategory);
+      setPreferredOutputFormat(profile.defaultOutput);
     }
   }, [preSelectedService, preSelectedCategory]);
+
+  // Switch Main Service Category and apply conditional defaults cleanly
+  const handleSelectCategory = (categoryName: string) => {
+    const profile = getCategoryProfileByNameOrId(categoryName);
+    setSelectedCategory(profile.categoryName);
+    setFormattingStyle(
+      profile.styleOptions ? profile.defaultStyle : formattingStyles[0] || profile.defaultStyle
+    );
+    setPreferredOutputFormat(profile.defaultOutput);
+    clearFieldError('selectedCategory');
+    clearFieldError('formattingStyle');
+    clearFieldError('preferredOutputFormat');
+  };
+
+  // Toggle a category-specific quick requirement chip inside Requirements textarea
+  const toggleRequirementChip = (chip: string) => {
+    const line = `• ${chip}`;
+    const currentLines = requirements
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    const exists = currentLines.some(
+      (l) => l === line || l.toLowerCase() === chip.toLowerCase()
+    );
+    const updated = exists
+      ? currentLines.filter((l) => l !== line && l.toLowerCase() !== chip.toLowerCase()).join('\n')
+      : [...currentLines, line].join('\n');
+
+    setRequirements(updated);
+    clearFieldError('requirements');
+  };
 
   // Current category's available dynamic services
   const categoryServices = dynamicServices.filter(
@@ -231,7 +270,7 @@ export const Submit: React.FC = () => {
   ) => {
     const MAX_SIZE_MB = 50;
     const allowedByCategory: Record<'raw_content' | 'reference_template' | 'additional_ref', string[]> = {
-      raw_content: ['.doc', '.docx', '.pdf', '.ppt', '.pptx', '.xls', '.xlsx', '.txt'],
+      raw_content: ['.doc', '.docx', '.pdf', '.ppt', '.pptx', '.xls', '.xlsx', '.txt', '.zip', '.png', '.jpg', '.jpeg'],
       reference_template: ['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.jpg', '.jpeg', '.png'],
       additional_ref: [],
     };
@@ -304,7 +343,7 @@ export const Submit: React.FC = () => {
   const validateAllFields = (): Record<string, string> => {
     const errors: Record<string, string> = {};
 
-    // Section A
+    // STEP 1: Mandatory Contact Fields + Optional Organization
     if (!fullName.trim()) {
       errors.fullName = 'Please enter your full name.';
     } else if (!isValidName(fullName)) {
@@ -323,77 +362,67 @@ export const Submit: React.FC = () => {
       errors.phone = 'Please enter a valid 10 to 15 digit WhatsApp/mobile number.';
     }
 
-    if (!organization.trim()) {
-      errors.organization = 'Please enter your college, company, or "Individual".';
-    } else if (organization.trim().length < 2) {
-      errors.organization = 'Organization name must be at least 2 characters.';
+    // Optional field: validate only if provided
+    if (organization.trim().length > 0 && organization.trim().length < 2) {
+      errors.organization = 'Organization name must be at least 2 characters if entered.';
     }
 
     if (!customerType.trim()) {
       errors.customerType = 'Please select your customer type.';
     }
 
-    // Section B
+    // STEP 2: Mandatory Service Category, Selected Services, Title & Requirements
     if (!selectedCategory.trim()) {
       errors.selectedCategory = 'Please select a primary service category.';
     }
     if (selectedServices.length === 0) {
-      errors.selectedServices = 'Please select at least one service from the list.';
+      errors.selectedServices = 'Please select at least one service from the checklist.';
     }
 
-    // Section C
     if (!projectTitle.trim()) {
-      errors.projectTitle = 'Please provide your project or document title.';
+      errors.projectTitle = `Please enter your ${activeCategoryProfile.titleLabel.toLowerCase()}.`;
     } else if (projectTitle.trim().length < 3) {
       errors.projectTitle = 'Project title must be at least 3 characters.';
     }
 
     if (!requirements.trim()) {
-      errors.requirements = 'Please describe your project requirements.';
+      errors.requirements = 'Please select quick requirement chips or describe your requirements.';
     } else if (requirements.trim().length < 10) {
       errors.requirements = 'Please provide at least 10 characters explaining your requirements.';
     }
 
-    if (!numberOfPages.trim()) {
-      errors.numberOfPages = 'Please enter estimated pages, screens, or scope (e.g. 10 pages / 5 screens).';
-    }
-
     if (!formattingStyle.trim()) {
-      errors.formattingStyle = 'Please select a formatting style.';
-    }
-
-    if (!expectedDelivery.trim()) {
-      errors.expectedDelivery = 'Please choose an expected delivery date.';
-    } else if (!isTodayOrFutureDate(expectedDelivery)) {
-      errors.expectedDelivery = 'Expected delivery date cannot be in the past.';
+      errors.formattingStyle = `Please choose ${activeCategoryProfile.styleLabel.toLowerCase()}.`;
     }
 
     if (!preferredOutputFormat.trim()) {
       errors.preferredOutputFormat = 'Please choose your preferred output format.';
     }
 
+    // Optional Preferences: validate format/date only if filled in by user
+    if (numberOfPages.trim().length > 0 && numberOfPages.trim().length < 1) {
+      errors.numberOfPages = 'Please enter a valid scope or clear this field.';
+    }
+
+    if (expectedDelivery.trim().length > 0 && !isTodayOrFutureDate(expectedDelivery)) {
+      errors.expectedDelivery = 'Expected delivery date cannot be in the past.';
+    }
+
     if (additionalInstructions.trim().length > 0 && additionalInstructions.trim().length < 3) {
       errors.additionalInstructions = 'Additional instructions must be at least 3 characters if entered.';
     }
 
-    // Section D
-    if (referenceLinks.trim().length > 0 && !isValidHttpUrl(referenceLinks)) {
-      errors.referenceLinks = 'Please enter a valid URL starting with https:// or http://.';
-    }
-
-    // Section E
-    if (!budget.trim()) {
-      errors.budget = 'Please enter your expected budget or write "Flexible".';
-    } else if (budget.trim().length < 2) {
-      errors.budget = 'Budget note must be at least 2 characters.';
-    }
-
-    if (!referralSource.trim()) {
-      errors.referralSource = 'Please choose how you found us.';
+    if (budget.trim().length > 0 && budget.trim().length < 2) {
+      errors.budget = 'Budget note must be at least 2 characters if entered.';
     }
 
     if (additionalComments.trim().length > 0 && additionalComments.trim().length < 3) {
       errors.additionalComments = 'Additional comments must be at least 3 characters if entered.';
+    }
+
+    // STEP 3: Optional Reference Link URL Check + Mandatory Confirmation
+    if (referenceLinks.trim().length > 0 && !isValidHttpUrl(referenceLinks)) {
+      errors.referenceLinks = 'Please enter a valid URL starting with https:// or http://.';
     }
 
     if (!agreedToTerms) {
@@ -411,6 +440,15 @@ export const Submit: React.FC = () => {
     const errors = validateAllFields();
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
+      if (
+        errors.expectedDelivery ||
+        errors.numberOfPages ||
+        errors.budget ||
+        errors.additionalInstructions ||
+        errors.additionalComments
+      ) {
+        setShowOptionalPreferences(true);
+      }
       const errorCount = Object.keys(errors).length;
       const firstError = Object.values(errors)[0];
       failValidation(
@@ -569,34 +607,23 @@ export const Submit: React.FC = () => {
 
   const progressSteps = [
     {
-      id: 'A',
+      id: '1',
       label: 'Contact Info',
-      done: Boolean(isValidName(fullName) && isValidEmail(email) && isValidPhone(phone) && organization.trim().length >= 2),
+      done: Boolean(isValidName(fullName) && isValidEmail(email) && isValidPhone(phone) && customerType.trim()),
     },
-    { id: 'B', label: 'Services', done: selectedServices.length > 0 },
     {
-      id: 'C',
-      label: 'Requirements',
+      id: '2',
+      label: 'Service & Specs',
       done: Boolean(
-        projectTitle.trim().length >= 3 &&
-          requirements.trim().length >= 10 &&
-          numberOfPages.trim() &&
-          isTodayOrFutureDate(expectedDelivery)
+        selectedServices.length > 0 &&
+          projectTitle.trim().length >= 3 &&
+          requirements.trim().length >= 10
       ),
     },
-    {
-      id: 'D',
-      label: stagedFiles.length > 0 ? `Files (${stagedFiles.length})` : 'Files & Links',
-      done: stagedFiles.length > 0 || (referenceLinks.trim().length > 0 && isValidHttpUrl(referenceLinks)),
-    },
-    { id: 'E', label: 'Confirm', done: Boolean(budget.trim().length >= 2 && agreedToTerms) },
+    { id: '3', label: 'Confirm & Submit', done: agreedToTerms },
   ];
 
-  const completedRequiredCount =
-    (progressSteps[0].done ? 1 : 0) +
-    (progressSteps[1].done ? 1 : 0) +
-    (progressSteps[2].done ? 1 : 0) +
-    (progressSteps[4].done ? 1 : 0);
+  const completedRequiredCount = progressSteps.filter((step) => step.done).length;
 
   const backupMailtoHref = `mailto:${encodeURIComponent(notificationEmail || EWD_ADMIN_EMAIL)}?subject=${encodeURIComponent(
     `New Enquiry ${generatedEnquiryId}: ${projectTitle}`
@@ -820,31 +847,31 @@ export const Submit: React.FC = () => {
             </div>
           </div>
         ) : (
-          /* MULTI-SECTION FORM */
-          <form onSubmit={handleSubmit} noValidate className="space-y-10">
+          /* SHORT CONDITIONAL 3-STEP FORM */
+          <form onSubmit={handleSubmit} noValidate className="space-y-8">
 
-            {/* User-Friendly Step Progress Bar */}
+            {/* Quick 3-Step Progress Tracker */}
             <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-100 shadow-sm space-y-3">
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-bold text-[#17283C] flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-[#20B6A3]" />
-                  <span>Quick Project Submission Steps</span>
+                  <span>Fast 3-Step Registration &amp; Project Enquiry</span>
                 </span>
                 <span className="font-semibold text-[#20B6A3]">
-                  {completedRequiredCount}/4 Required Sections Ready
+                  {completedRequiredCount}/3 Steps Ready &bull; Fields with <span className="text-rose-500">*</span> are required
                 </span>
               </div>
-              <div className="grid grid-cols-5 gap-2">
+              <div className="grid grid-cols-3 gap-2.5">
                 {progressSteps.map((step) => (
                   <div
                     key={step.id}
-                    className={`rounded-xl px-2 py-2 text-center border transition-all ${
+                    className={`rounded-xl px-3 py-2 text-center border transition-all ${
                       step.done
                         ? 'bg-[#20B6A3]/10 border-[#20B6A3]/40 text-[#17283C]'
                         : 'bg-gray-50 border-gray-200/70 text-gray-500'
                     }`}
                   >
-                    <div className="flex items-center justify-center gap-1 text-[11px] font-bold">
+                    <div className="flex items-center justify-center gap-1.5 text-[11px] sm:text-xs font-bold">
                       {step.done ? (
                         <CheckCircle2 className="w-3.5 h-3.5 text-[#20B6A3] shrink-0" />
                       ) : (
@@ -852,7 +879,7 @@ export const Submit: React.FC = () => {
                           {step.id}
                         </span>
                       )}
-                      <span className="hidden sm:inline truncate">{step.label}</span>
+                      <span className="truncate">{step.label}</span>
                     </div>
                   </div>
                 ))}
@@ -870,24 +897,24 @@ export const Submit: React.FC = () => {
               </div>
             )}
 
-            {/* SECTION A: Customer Information */}
-            <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-gray-100 space-y-6">
-              <div className="flex items-center gap-3 border-b border-gray-100 pb-4">
+            {/* STEP 1: Contact Information */}
+            <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-sm border border-gray-100 space-y-5">
+              <div className="flex items-center gap-3 border-b border-gray-100 pb-3.5">
                 <span className="w-8 h-8 rounded-full bg-[#17283C] text-white text-xs font-bold flex items-center justify-center">
-                  A
+                  1
                 </span>
                 <div>
                   <h2 className="text-lg font-bold font-['Poppins',sans-serif] text-[#17283C]">
-                    Customer Information
+                    Your Contact Information
                   </h2>
                   <p className="text-xs text-[#5C6E82]">
-                    Please provide your contact details so we can send quotations and project updates.
+                    Quick contact details so we can send quotations and project updates.
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                {/* Full Name */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Full Name (Mandatory) */}
                 <div>
                   <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
                     Full Name <span className="text-rose-500">*</span>
@@ -901,14 +928,14 @@ export const Submit: React.FC = () => {
                       setFullName(e.target.value);
                       clearFieldError('fullName');
                     }}
-                    className={`w-full px-4 py-3 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('fullName')}`}
+                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('fullName')}`}
                   />
                   {fieldErrors.fullName && (
                     <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.fullName}</p>
                   )}
                 </div>
 
-                {/* Email Address */}
+                {/* Email Address (Mandatory) */}
                 <div>
                   <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
                     Email Address <span className="text-rose-500">*</span>
@@ -922,14 +949,14 @@ export const Submit: React.FC = () => {
                       setEmail(e.target.value);
                       clearFieldError('email');
                     }}
-                    className={`w-full px-4 py-3 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('email')}`}
+                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('email')}`}
                   />
                   {fieldErrors.email && (
                     <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.email}</p>
                   )}
                 </div>
 
-                {/* WhatsApp / Mobile Number */}
+                {/* WhatsApp / Mobile Number (Mandatory) */}
                 <div>
                   <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
                     WhatsApp / Mobile Number <span className="text-rose-500">*</span>
@@ -943,32 +970,27 @@ export const Submit: React.FC = () => {
                       setPhone(e.target.value);
                       clearFieldError('phone');
                     }}
-                    className={`w-full px-4 py-3 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('phone')}`}
+                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('phone')}`}
                   />
-                  {fieldErrors.phone ? (
+                  {fieldErrors.phone && (
                     <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.phone}</p>
-                  ) : (
-                    <span className="text-[10px] text-[#5C6E82] mt-1 block">
-                      10–15 digits. We use this for quick quotation delivery &amp; preview confirmations.
-                    </span>
                   )}
                 </div>
 
-                {/* College / Organization */}
+                {/* College / Organization (Optional) */}
                 <div>
                   <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                    College / University / Organization <span className="text-rose-500">*</span>
+                    College / Organization <span className="text-gray-400 font-normal">(Optional)</span>
                   </label>
                   <input
                     type="text"
-                    required
-                    placeholder="e.g. IIT Madras, Tech Corp, or Individual"
+                    placeholder="e.g. IIT Madras, Tech Corp, or skip"
                     value={organization}
                     onChange={(e) => {
                       setOrganization(e.target.value);
                       clearFieldError('organization');
                     }}
-                    className={`w-full px-4 py-3 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('organization')}`}
+                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('organization')}`}
                   />
                   {fieldErrors.organization && (
                     <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.organization}</p>
@@ -976,7 +998,7 @@ export const Submit: React.FC = () => {
                 </div>
               </div>
 
-              {/* Customer Type Selector (DYNAMIC from Admin Panel) */}
+              {/* Customer Type Selector (Mandatory - 1 click) */}
               <div>
                 <label className="block text-xs font-semibold text-[#17283C] mb-2">
                   Customer Type <span className="text-rose-500">*</span>
@@ -990,7 +1012,7 @@ export const Submit: React.FC = () => {
                         setCustomerType(type);
                         clearFieldError('customerType');
                       }}
-                      className={`px-4 py-2.5 rounded-xl text-xs font-semibold border transition-all text-center ${
+                      className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-all text-center ${
                         customerType === type
                           ? 'bg-[#17283C] text-white border-[#17283C] shadow-sm'
                           : 'bg-[#F7F5F0] text-[#5C6E82] border-transparent hover:border-gray-300'
@@ -1006,18 +1028,18 @@ export const Submit: React.FC = () => {
               </div>
             </div>
 
-            {/* SECTION B: Select Your Service (DYNAMIC from Admin Panel) */}
-            <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-gray-100 space-y-6">
-              <div className="flex items-center gap-3 border-b border-gray-100 pb-4">
+            {/* STEP 2: Main Service Category + Conditional Requirements */}
+            <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-sm border border-gray-100 space-y-6">
+              <div className="flex items-center gap-3 border-b border-gray-100 pb-3.5">
                 <span className="w-8 h-8 rounded-full bg-[#17283C] text-white text-xs font-bold flex items-center justify-center">
-                  B
+                  2
                 </span>
                 <div>
                   <h2 className="text-lg font-bold font-['Poppins',sans-serif] text-[#17283C]">
-                    Select Your Service
+                    Service Category &amp; Project Requirements
                   </h2>
                   <p className="text-xs text-[#5C6E82]">
-                    Choose the primary category and check all services required for this project.
+                    Choosing a service category below automatically customizes the requirements and file options.
                   </p>
                 </div>
               </div>
@@ -1027,20 +1049,18 @@ export const Submit: React.FC = () => {
                 <label className="block text-xs font-semibold text-[#17283C] mb-2">
                   Main Service Category <span className="text-rose-500">*</span>
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {SERVICE_CATEGORIES.map((cat) => {
                     const liveCount = dynamicServices.filter((s) => s.categoryId === cat.id).length;
+                    const isSelected = activeCategoryProfile.categoryId === cat.id;
                     return (
                       <button
                         key={cat.id}
                         type="button"
-                        onClick={() => {
-                          setSelectedCategory(cat.name);
-                          clearFieldError('selectedCategory');
-                        }}
-                        className={`p-3.5 rounded-xl border text-left transition-all ${
-                          selectedCategory === cat.name
-                            ? 'border-[#20B6A3] bg-[#20B6A3]/5 ring-2 ring-[#20B6A3]/20'
+                        onClick={() => handleSelectCategory(cat.name)}
+                        className={`p-3 rounded-xl border text-left transition-all ${
+                          isSelected
+                            ? 'border-[#20B6A3] bg-[#20B6A3]/10 ring-2 ring-[#20B6A3]/25'
                             : 'border-gray-200 bg-[#F7F5F0]/60 hover:bg-gray-100'
                         }`}
                       >
@@ -1061,15 +1081,15 @@ export const Submit: React.FC = () => {
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label className="block text-xs font-semibold text-[#17283C]">
-                    Available Services in {selectedCategory} ({selectedServices.length} Selected) <span className="text-rose-500">*</span>
+                    Select Required Services in {activeCategoryProfile.categoryName} ({selectedServices.length} Selected) <span className="text-rose-500">*</span>
                   </label>
                   <span className="text-[11px] text-[#20B6A3] font-medium">
-                    Multiple selections allowed
+                    Pick 1 or more
                   </span>
                 </div>
 
                 <div
-                  className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 max-h-80 overflow-y-auto p-1.5 border rounded-2xl ${
+                  className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 max-h-64 overflow-y-auto p-1.5 border rounded-2xl ${
                     fieldErrors.selectedServices ? 'border-rose-400 bg-rose-50/30' : 'border-gray-100 bg-gray-50/50'
                   }`}
                 >
@@ -1083,7 +1103,7 @@ export const Submit: React.FC = () => {
                           toggleService(service.name);
                           clearFieldError('selectedServices');
                         }}
-                        className={`flex items-start gap-2.5 p-3 rounded-xl border text-left transition-all text-xs ${
+                        className={`flex items-start gap-2 p-2.5 rounded-xl border text-left transition-all text-xs ${
                           isChecked
                             ? 'bg-white border-[#20B6A3] shadow-sm text-[#17283C] font-semibold'
                             : 'bg-white/80 border-gray-200 text-[#5C6E82] hover:border-gray-300'
@@ -1107,296 +1127,348 @@ export const Submit: React.FC = () => {
                   <p className="text-[11px] text-rose-600 mt-1.5 font-medium">{fieldErrors.selectedServices}</p>
                 )}
               </div>
-            </div>
 
-            {/* SECTION C: Project Requirements (DYNAMIC Dropdowns from Admin Panel) */}
-            <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-gray-100 space-y-6">
-              <div className="flex items-center gap-3 border-b border-gray-100 pb-4">
-                <span className="w-8 h-8 rounded-full bg-[#17283C] text-white text-xs font-bold flex items-center justify-center">
-                  C
-                </span>
+              {/* Conditional Category Requirements Helper + Chips */}
+              <div className="bg-[#F7F5F0]/80 rounded-2xl p-4 sm:p-5 border border-[#20B6A3]/25 space-y-4">
                 <div>
-                  <h2 className="text-lg font-bold font-['Poppins',sans-serif] text-[#17283C]">
-                    Project Requirements
-                  </h2>
-                  <p className="text-xs text-[#5C6E82]">
-                    Specify title, formatting standard, timeline, and output preferences.
-                  </p>
-                </div>
-              </div>
-
-              {/* Title */}
-              <div>
-                <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                  Project / Document Title <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Design of High Efficiency Solar Inverter / Portfolio Website"
-                  value={projectTitle}
-                  onChange={(e) => {
-                    setProjectTitle(e.target.value);
-                    clearFieldError('projectTitle');
-                  }}
-                  className={`w-full px-4 py-3 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('projectTitle')}`}
-                />
-                {fieldErrors.projectTitle && (
-                  <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.projectTitle}</p>
-                )}
-              </div>
-
-              {/* Requirements Description */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-semibold text-[#17283C]">
-                    Brief Description of Your Requirements <span className="text-rose-500">*</span>
-                  </label>
-                  <span className="text-[10px] text-[#5C6E82]">
-                    {requirements.trim().length}/10 min chars
+                  <span className="text-xs font-bold text-[#17283C] flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#20B6A3]" />
+                    <span>{activeCategoryProfile.helperTitle}</span>
                   </span>
+                  <p className="text-[11px] text-[#5C6E82] mt-0.5">
+                    {activeCategoryProfile.helperDescription}
+                  </p>
                 </div>
-                <textarea
-                  required
-                  rows={3}
-                  placeholder="Provide any specific guidelines, target journal/conference, page counts, website features, theme colors, or key reviewer remarks..."
-                  value={requirements}
-                  onChange={(e) => {
-                    setRequirements(e.target.value);
-                    clearFieldError('requirements');
-                  }}
-                  className={`w-full px-4 py-3 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('requirements')}`}
-                />
-                {fieldErrors.requirements && (
-                  <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.requirements}</p>
+
+                {/* Quick Clickable Requirement Chips */}
+                <div className="flex flex-wrap gap-1.5">
+                  {activeCategoryProfile.requirementChips.map((chip) => {
+                    const active = requirements.toLowerCase().includes(chip.toLowerCase());
+                    return (
+                      <button
+                        key={chip}
+                        type="button"
+                        onClick={() => toggleRequirementChip(chip)}
+                        className={`text-[11px] font-semibold px-3 py-1.5 rounded-full border transition-all ${
+                          active
+                            ? 'bg-[#20B6A3] text-white border-[#20B6A3] shadow-xs'
+                            : 'bg-white text-[#17283C] border-gray-200 hover:border-[#20B6A3]'
+                        }`}
+                      >
+                        {active ? '✓ ' : '+ '}
+                        {chip}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Project Title (Mandatory - Conditional Label & Placeholder) */}
+                <div>
+                  <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                    {activeCategoryProfile.titleLabel} <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder={activeCategoryProfile.titlePlaceholder}
+                    value={projectTitle}
+                    onChange={(e) => {
+                      setProjectTitle(e.target.value);
+                      clearFieldError('projectTitle');
+                    }}
+                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('projectTitle', 'bg-white')}`}
+                  />
+                  {fieldErrors.projectTitle && (
+                    <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.projectTitle}</p>
+                  )}
+                </div>
+
+                {/* Requirements Description (Mandatory - Conditional Placeholder) */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-semibold text-[#17283C]">
+                      Project Requirements <span className="text-rose-500">*</span>
+                    </label>
+                    <span className="text-[10px] text-[#5C6E82]">
+                      {requirements.trim().length}/10 min chars
+                    </span>
+                  </div>
+                  <textarea
+                    required
+                    rows={3}
+                    placeholder={activeCategoryProfile.requirementsPlaceholder}
+                    value={requirements}
+                    onChange={(e) => {
+                      setRequirements(e.target.value);
+                      clearFieldError('requirements');
+                    }}
+                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-sm ${fieldBorderClass('requirements', 'bg-white')}`}
+                  />
+                  {fieldErrors.requirements && (
+                    <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.requirements}</p>
+                  )}
+                </div>
+
+                {/* Conditional Style / Platform & Output Format Row */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                      {activeCategoryProfile.styleLabel} <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      value={formattingStyle}
+                      onChange={(e) => {
+                        setFormattingStyle(e.target.value);
+                        clearFieldError('formattingStyle');
+                      }}
+                      className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm cursor-pointer ${fieldBorderClass('formattingStyle', 'bg-white')}`}
+                    >
+                      {activeStyleOptions.map((style) => (
+                        <option key={style} value={style}>
+                          {style}
+                        </option>
+                      ))}
+                    </select>
+                    {fieldErrors.formattingStyle && (
+                      <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.formattingStyle}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                      Preferred Output / Deliverable <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      value={preferredOutputFormat}
+                      onChange={(e) => {
+                        setPreferredOutputFormat(e.target.value);
+                        clearFieldError('preferredOutputFormat');
+                      }}
+                      className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm cursor-pointer ${fieldBorderClass('preferredOutputFormat', 'bg-white')}`}
+                    >
+                      {activeOutputOptions.map((fmt) => (
+                        <option key={fmt} value={fmt}>
+                          {fmt}
+                        </option>
+                      ))}
+                    </select>
+                    {fieldErrors.preferredOutputFormat && (
+                      <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.preferredOutputFormat}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Collapsible Optional Preferences (Shortens main form view) */}
+              <div className="border border-gray-200 rounded-2xl overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowOptionalPreferences((prev) => !prev)}
+                  className="w-full px-4 py-3 bg-gray-50 hover:bg-gray-100 flex items-center justify-between text-xs font-semibold text-[#17283C] transition-colors"
+                >
+                  <span>
+                    Optional Preferences: {activeCategoryProfile.pagesLabel}, Delivery Date, Budget &amp; Notes{' '}
+                    <span className="text-gray-400 font-normal">(Optional)</span>
+                  </span>
+                  {showOptionalPreferences ? (
+                    <ChevronUp className="w-4 h-4 text-[#20B6A3]" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-[#20B6A3]" />
+                  )}
+                </button>
+
+                {showOptionalPreferences && (
+                  <div className="p-4 sm:p-5 bg-white space-y-4 border-t border-gray-200">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                          {activeCategoryProfile.pagesLabel} <span className="text-gray-400 font-normal">(Optional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          placeholder={activeCategoryProfile.pagesPlaceholder}
+                          value={numberOfPages}
+                          onChange={(e) => {
+                            setNumberOfPages(e.target.value);
+                            clearFieldError('numberOfPages');
+                          }}
+                          className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs ${fieldBorderClass('numberOfPages')}`}
+                        />
+                        {fieldErrors.numberOfPages && (
+                          <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.numberOfPages}</p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                          Target Delivery Date <span className="text-gray-400 font-normal">(Optional)</span>
+                        </label>
+                        <input
+                          type="date"
+                          min={todayIso}
+                          value={expectedDelivery}
+                          onChange={(e) => {
+                            setExpectedDelivery(e.target.value);
+                            clearFieldError('expectedDelivery');
+                          }}
+                          className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs ${fieldBorderClass('expectedDelivery', 'bg-white')}`}
+                        />
+                        {fieldErrors.expectedDelivery && (
+                          <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.expectedDelivery}</p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                          Expected Budget <span className="text-gray-400 font-normal">(Optional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. ₹1,500 – ₹5,000"
+                          value={budget}
+                          onChange={(e) => {
+                            setBudget(e.target.value);
+                            clearFieldError('budget');
+                          }}
+                          className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs ${fieldBorderClass('budget')}`}
+                        />
+                        {fieldErrors.budget && (
+                          <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.budget}</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                          How did you find us? <span className="text-gray-400 font-normal">(Optional)</span>
+                        </label>
+                        <select
+                          value={referralSource}
+                          onChange={(e) => setReferralSource(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs bg-white cursor-pointer"
+                        >
+                          {referralSources.map((source) => (
+                            <option key={source} value={source}>
+                              {source}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                          Special Instructions <span className="text-gray-400 font-normal">(Optional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Margin specs or color palette"
+                          value={additionalInstructions}
+                          onChange={(e) => {
+                            setAdditionalInstructions(e.target.value);
+                            clearFieldError('additionalInstructions');
+                          }}
+                          className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs ${fieldBorderClass('additionalInstructions')}`}
+                        />
+                        {fieldErrors.additionalInstructions && (
+                          <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.additionalInstructions}</p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
+                          Extra Comments <span className="text-gray-400 font-normal">(Optional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Any additional notes..."
+                          value={additionalComments}
+                          onChange={(e) => {
+                            setAdditionalComments(e.target.value);
+                            clearFieldError('additionalComments');
+                          }}
+                          className={`w-full px-3.5 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs ${fieldBorderClass('additionalComments')}`}
+                        />
+                        {fieldErrors.additionalComments && (
+                          <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.additionalComments}</p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5">
-                {/* Number of Pages */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                    Number of Pages / Screens <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. 8 pages, 5 screens, or N/A"
-                    value={numberOfPages}
-                    onChange={(e) => {
-                      setNumberOfPages(e.target.value);
-                      clearFieldError('numberOfPages');
-                    }}
-                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm ${fieldBorderClass('numberOfPages')}`}
-                  />
-                  {fieldErrors.numberOfPages && (
-                    <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.numberOfPages}</p>
-                  )}
-                </div>
-
-                {/* Formatting Style (DYNAMIC from Admin Panel) */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                    Required Formatting Style <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={formattingStyle}
-                    onChange={(e) => {
-                      setFormattingStyle(e.target.value);
-                      clearFieldError('formattingStyle');
-                    }}
-                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm cursor-pointer ${fieldBorderClass('formattingStyle', 'bg-white')}`}
-                  >
-                    {formattingStyles.map((style) => (
-                      <option key={style} value={style}>
-                        {style}
-                      </option>
-                    ))}
-                  </select>
-                  {fieldErrors.formattingStyle && (
-                    <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.formattingStyle}</p>
-                  )}
-                </div>
-
-                {/* Expected Delivery Date */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                    Expected Delivery Date <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    min={todayIso}
-                    value={expectedDelivery}
-                    onChange={(e) => {
-                      setExpectedDelivery(e.target.value);
-                      clearFieldError('expectedDelivery');
-                    }}
-                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm ${fieldBorderClass('expectedDelivery', 'bg-white')}`}
-                  />
-                  {fieldErrors.expectedDelivery && (
-                    <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.expectedDelivery}</p>
-                  )}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                {/* Preferred Output Format (DYNAMIC from Admin Panel) */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                    Preferred Output Format <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={preferredOutputFormat}
-                    onChange={(e) => {
-                      setPreferredOutputFormat(e.target.value);
-                      clearFieldError('preferredOutputFormat');
-                    }}
-                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm cursor-pointer ${fieldBorderClass('preferredOutputFormat', 'bg-white')}`}
-                  >
-                    {outputFormats.map((fmt) => (
-                      <option key={fmt} value={fmt}>
-                        {fmt}
-                      </option>
-                    ))}
-                  </select>
-                  {fieldErrors.preferredOutputFormat && (
-                    <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.preferredOutputFormat}</p>
-                  )}
-                </div>
-
-                {/* Additional Instructions */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                    Additional Instructions <span className="text-gray-400 font-normal">(Optional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Include preliminary roman pages, mobile responsive layout"
-                    value={additionalInstructions}
-                    onChange={(e) => {
-                      setAdditionalInstructions(e.target.value);
-                      clearFieldError('additionalInstructions');
-                    }}
-                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm ${fieldBorderClass('additionalInstructions')}`}
-                  />
-                  {fieldErrors.additionalInstructions && (
-                    <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.additionalInstructions}</p>
-                  )}
-                </div>
               </div>
             </div>
 
-            {/* SECTION D: File Uploads */}
-            <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-gray-100 space-y-6">
-              <div className="flex items-center gap-3 border-b border-gray-100 pb-4">
+            {/* STEP 3: Category-Adapted Files (Optional) & Submit */}
+            <div className="bg-white rounded-3xl p-6 sm:p-7 shadow-sm border border-gray-100 space-y-5">
+              <div className="flex items-center gap-3 border-b border-gray-100 pb-3.5">
                 <span className="w-8 h-8 rounded-full bg-[#17283C] text-white text-xs font-bold flex items-center justify-center">
-                  D
+                  3
                 </span>
                 <div>
                   <h2 className="text-lg font-bold font-['Poppins',sans-serif] text-[#17283C]">
-                    File Uploads &amp; Reference Materials
+                    Files, Reference Links &amp; Confirm
                   </h2>
                   <p className="text-xs text-[#5C6E82]">
-                    Drag and drop or browse your raw documents, university templates, and design references.
+                    File uploads &amp; links are optional — attach now if ready, or share later via WhatsApp.
                   </p>
                 </div>
               </div>
 
-              {/* 1. Upload Raw Content */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-[#17283C] flex items-center gap-2">
+              {/* Compact Side-by-Side Conditional Upload Zones */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-[#17283C] flex items-center gap-1.5">
                     <FileText className="w-4 h-4 text-[#20B6A3]" />
-                    <span>1. Upload Raw Content</span>
+                    <span>{activeCategoryProfile.primaryUploadTitle}</span>
+                    <span className="text-gray-400 font-normal">(Optional)</span>
                   </label>
-                  <span className="text-[10px] text-gray-400">DOC, DOCX, PDF, PPT, PPTX, XLS, XLSX, TXT</span>
+                  <p className="text-[11px] text-[#5C6E82]">{activeCategoryProfile.primaryUploadDesc}</p>
+                  <div
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => handleFileDrop(e, 'raw_content')}
+                    className="border-2 border-dashed border-gray-200 hover:border-[#20B6A3] bg-[#F7F5F0]/50 hover:bg-[#20B6A3]/5 rounded-2xl p-4 text-center transition-all cursor-pointer relative"
+                  >
+                    <input
+                      type="file"
+                      multiple
+                      accept=".doc,.docx,.pdf,.ppt,.pptx,.xls,.xlsx,.txt,.zip,.png,.jpg,.jpeg"
+                      onChange={(e) => handleFileBrowse(e, 'raw_content')}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                    <Upload className="w-6 h-6 text-[#20B6A3] mx-auto mb-1.5" />
+                    <p className="text-xs font-semibold text-[#17283C]">
+                      Drop files or <span className="text-[#20B6A3] underline">Browse</span>
+                    </p>
+                    <p className="text-[10px] text-gray-400 mt-0.5">DOC, PDF, PPT, XLS, ZIP, Images &bull; Max 50MB</p>
+                  </div>
                 </div>
-                <p className="text-[11px] text-[#5C6E82]">
-                  Upload your original document, research paper draft, project report, or content that needs formatting.
-                </p>
 
-                <div
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => handleFileDrop(e, 'raw_content')}
-                  className="border-2 border-dashed border-gray-200 hover:border-[#20B6A3] bg-[#F7F5F0]/50 hover:bg-[#20B6A3]/5 rounded-2xl p-6 text-center transition-all cursor-pointer relative"
-                >
-                  <input
-                    type="file"
-                    multiple
-                    accept=".doc,.docx,.pdf,.ppt,.pptx,.xls,.xlsx,.txt"
-                    onChange={(e) => handleFileBrowse(e, 'raw_content')}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                  <Upload className="w-8 h-8 text-[#20B6A3] mx-auto mb-2" />
-                  <p className="text-xs font-semibold text-[#17283C]">
-                    Drag &amp; drop your raw draft here, or <span className="text-[#20B6A3] underline">Browse files</span>
-                  </p>
-                  <p className="text-[10px] text-gray-400 mt-1">Maximum file size: 50MB</p>
-                </div>
-              </div>
-
-              {/* 2. Upload Reference Template */}
-              <div className="space-y-2 pt-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-[#17283C] flex items-center gap-2">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-[#17283C] flex items-center gap-1.5">
                     <Layers className="w-4 h-4 text-[#F2A65A]" />
-                    <span>2. Upload Reference Template</span>
+                    <span>{activeCategoryProfile.templateUploadTitle}</span>
+                    <span className="text-gray-400 font-normal">(Optional)</span>
                   </label>
-                  <span className="text-[10px] text-gray-400">PDF, DOC, DOCX, PPT, PPTX, JPG, PNG</span>
-                </div>
-                <p className="text-[11px] text-[#5C6E82]">
-                  Upload the university format, senior’s project report, journal template or sample document you want us to follow.
-                </p>
-
-                <div
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => handleFileDrop(e, 'reference_template')}
-                  className="border-2 border-dashed border-gray-200 hover:border-[#F2A65A] bg-[#F7F5F0]/50 hover:bg-[#F2A65A]/5 rounded-2xl p-6 text-center transition-all cursor-pointer relative"
-                >
-                  <input
-                    type="file"
-                    multiple
-                    accept=".pdf,.doc,.docx,.ppt,.pptx,.jpg,.jpeg,.png"
-                    onChange={(e) => handleFileBrowse(e, 'reference_template')}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                  <Upload className="w-8 h-8 text-[#F2A65A] mx-auto mb-2" />
-                  <p className="text-xs font-semibold text-[#17283C]">
-                    Drag &amp; drop template file here, or <span className="text-[#F2A65A] underline">Browse files</span>
-                  </p>
-                  <p className="text-[10px] text-gray-400 mt-1">IEEE, Springer, or College Template guideline document</p>
-                </div>
-              </div>
-
-              {/* 3. Upload Additional Reference Files */}
-              <div className="space-y-2 pt-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-[#17283C] flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-[#20B6A3]" />
-                    <span>3. Upload Additional Reference Files (Multiple Files Allowed)</span>
-                  </label>
-                  <span className="text-[10px] text-gray-400">Images, Screenshots, Datasets, ZIP</span>
-                </div>
-                <p className="text-[11px] text-[#5C6E82]">
-                  Upload screenshots, sample designs, high-res figures, sponsor logos, or other supporting assets.
-                </p>
-
-                <div
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => handleFileDrop(e, 'additional_ref')}
-                  className="border-2 border-dashed border-gray-200 hover:border-[#20B6A3] bg-[#F7F5F0]/50 hover:bg-[#20B6A3]/5 rounded-2xl p-6 text-center transition-all cursor-pointer relative"
-                >
-                  <input
-                    type="file"
-                    multiple
-                    onChange={(e) => handleFileBrowse(e, 'additional_ref')}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                  <Upload className="w-8 h-8 text-gray-400 mx-auto mb-2" />
-                  <p className="text-xs font-semibold text-[#17283C]">
-                    Drag &amp; drop additional references, or <span className="text-[#20B6A3] underline">Browse files</span>
-                  </p>
+                  <p className="text-[11px] text-[#5C6E82]">{activeCategoryProfile.templateUploadDesc}</p>
+                  <div
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => handleFileDrop(e, 'reference_template')}
+                    className="border-2 border-dashed border-gray-200 hover:border-[#F2A65A] bg-[#F7F5F0]/50 hover:bg-[#F2A65A]/5 rounded-2xl p-4 text-center transition-all cursor-pointer relative"
+                  >
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,.doc,.docx,.ppt,.pptx,.jpg,.jpeg,.png"
+                      onChange={(e) => handleFileBrowse(e, 'reference_template')}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                    <Upload className="w-6 h-6 text-[#F2A65A] mx-auto mb-1.5" />
+                    <p className="text-xs font-semibold text-[#17283C]">
+                      Drop sample/template or <span className="text-[#F2A65A] underline">Browse</span>
+                    </p>
+                    <p className="text-[10px] text-gray-400 mt-0.5">PDF, DOCX, PPTX, JPG, PNG &bull; Max 50MB</p>
+                  </div>
                 </div>
               </div>
 
@@ -1407,17 +1479,17 @@ export const Submit: React.FC = () => {
                 </div>
               )}
 
-              {/* Display Uploaded/Staged Files List with size, category, and removal */}
+              {/* Staged Files List */}
               {stagedFiles.length > 0 && (
-                <div className="space-y-2 pt-4 border-t border-gray-100">
+                <div className="space-y-2 pt-2 border-t border-gray-100">
                   <span className="text-xs font-bold text-[#17283C] block">
-                    Staged Files Ready For Submission ({stagedFiles.length})
+                    Attached Files ({stagedFiles.length})
                   </span>
-                  <div className="space-y-2 max-h-60 overflow-y-auto">
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
                     {stagedFiles.map((sf) => (
                       <div
                         key={sf.id}
-                        className="bg-white rounded-xl p-3 border border-gray-200 shadow-sm flex items-center justify-between gap-3 text-xs"
+                        className="bg-white rounded-xl p-2.5 border border-gray-200 shadow-xs flex items-center justify-between gap-3 text-xs"
                       >
                         <div className="flex items-center gap-2.5 truncate">
                           <FileCheck className="w-4 h-4 text-[#20B6A3] shrink-0" />
@@ -1445,15 +1517,18 @@ export const Submit: React.FC = () => {
                 </div>
               )}
 
-              {/* 4. Reference File Links */}
-              <div className="pt-2">
-                <label className="text-xs font-bold text-[#17283C] flex items-center gap-2 mb-1.5">
-                  <Link2 className="w-4 h-4 text-gray-500" />
-                  <span>4. Reference File Links (Google Drive, Docs, Figma, OneDrive) <span className="text-gray-400 font-normal">(Optional)</span></span>
+              {/* Reference File / Sample Website URL (Optional) */}
+              <div>
+                <label className="text-xs font-semibold text-[#17283C] flex items-center gap-1.5 mb-1.5">
+                  <Link2 className="w-3.5 h-3.5 text-gray-500" />
+                  <span>
+                    Reference Link (Google Drive, Figma, or Sample Website URL){' '}
+                    <span className="text-gray-400 font-normal">(Optional)</span>
+                  </span>
                 </label>
                 <input
                   type="url"
-                  placeholder="https://drive.google.com/drive/folders/... or https://www.figma.com/file/..."
+                  placeholder="https://drive.google.com/... or https://example.com"
                   value={referenceLinks}
                   onChange={(e) => {
                     setReferenceLinks(e.target.value);
@@ -1461,101 +1536,13 @@ export const Submit: React.FC = () => {
                   }}
                   className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm ${fieldBorderClass('referenceLinks')}`}
                 />
-                {fieldErrors.referenceLinks ? (
+                {fieldErrors.referenceLinks && (
                   <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.referenceLinks}</p>
-                ) : (
-                  <span className="text-[10px] text-gray-400 mt-1 block">
-                    Ensure access permissions are set to "Anyone with the link can view".
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {/* SECTION E: Additional Details */}
-            <div className="bg-white rounded-3xl p-6 sm:p-8 shadow-sm border border-gray-100 space-y-6">
-              <div className="flex items-center gap-3 border-b border-gray-100 pb-4">
-                <span className="w-8 h-8 rounded-full bg-[#17283C] text-white text-xs font-bold flex items-center justify-center">
-                  E
-                </span>
-                <div>
-                  <h2 className="text-lg font-bold font-['Poppins',sans-serif] text-[#17283C]">
-                    Additional Details
-                  </h2>
-                  <p className="text-xs text-[#5C6E82]">
-                    Budget notes, referral source, and submission confirmation.
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                {/* Expected Budget */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                    Expected Budget <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. ₹1,500 – ₹3,000 or Flexible"
-                    value={budget}
-                    onChange={(e) => {
-                      setBudget(e.target.value);
-                      clearFieldError('budget');
-                    }}
-                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm ${fieldBorderClass('budget')}`}
-                  />
-                  {fieldErrors.budget && (
-                    <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.budget}</p>
-                  )}
-                </div>
-
-                {/* How did you find us? (DYNAMIC from Admin Panel) */}
-                <div>
-                  <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                    How did you find us? <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={referralSource}
-                    onChange={(e) => {
-                      setReferralSource(e.target.value);
-                      clearFieldError('referralSource');
-                    }}
-                    className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm cursor-pointer ${fieldBorderClass('referralSource', 'bg-white')}`}
-                  >
-                    {referralSources.map((source) => (
-                      <option key={source} value={source}>
-                        {source}
-                      </option>
-                    ))}
-                  </select>
-                  {fieldErrors.referralSource && (
-                    <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.referralSource}</p>
-                  )}
-                </div>
-              </div>
-
-              {/* Additional Comments */}
-              <div>
-                <label className="block text-xs font-semibold text-[#17283C] mb-1.5">
-                  Additional Comments <span className="text-gray-400 font-normal">(Optional)</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="Any extra preferences or notes for our team..."
-                  value={additionalComments}
-                  onChange={(e) => {
-                    setAdditionalComments(e.target.value);
-                    clearFieldError('additionalComments');
-                  }}
-                  className={`w-full px-4 py-2.5 rounded-xl border focus:outline-none focus:ring-2 focus:ring-[#20B6A3] text-xs sm:text-sm ${fieldBorderClass('additionalComments')}`}
-                />
-                {fieldErrors.additionalComments && (
-                  <p className="text-[11px] text-rose-600 mt-1 font-medium">{fieldErrors.additionalComments}</p>
                 )}
               </div>
 
               {/* WhatsApp & Email Instant Notification Checkbox */}
-              <div className="pt-3 border-t border-gray-100 bg-emerald-50/60 p-4 rounded-2xl border border-emerald-100">
+              <div className="bg-emerald-50/60 p-3.5 rounded-2xl border border-emerald-100">
                 <label className="flex items-start gap-3 cursor-pointer">
                   <input
                     type="checkbox"
@@ -1569,13 +1556,13 @@ export const Submit: React.FC = () => {
                       <span>Instant WhatsApp &amp; Email Notification ({activeWhatsAppDisplay})</span>
                     </span>
                     <span className="text-[11px] text-gray-600 block mt-0.5">
-                      Automatically emails {notificationEmail} and opens WhatsApp with your complete project specs &amp; uploaded file summary for rapid confirmation.
+                      Automatically emails {notificationEmail} and opens WhatsApp with your project details &amp; files summary.
                     </span>
                   </div>
                 </label>
               </div>
 
-              {/* Confirmation Checkbox */}
+              {/* Confirmation Checkbox (Mandatory) */}
               <div className={fieldErrors.agreedToTerms ? 'p-3 rounded-xl bg-rose-50/40 border border-rose-300' : ''}>
                 <label className="flex items-start gap-3 cursor-pointer">
                   <input
@@ -1599,7 +1586,7 @@ export const Submit: React.FC = () => {
             </div>
 
             {/* FORM SUBMISSION BUTTON */}
-            <div className="text-center pt-2">
+            <div className="text-center pt-1">
               <button
                 type="submit"
                 disabled={isSubmitting}
@@ -1617,8 +1604,8 @@ export const Submit: React.FC = () => {
                   </>
                 )}
               </button>
-              <p className="text-[11px] text-[#5C6E82] mt-3">
-                Generates instant tracking Enquiry ID. Data is saved persistently to our database.
+              <p className="text-[11px] text-[#5C6E82] mt-2.5">
+                Generates instant tracking Enquiry ID &bull; Saved directly to cloud database.
               </p>
             </div>
 
