@@ -120,17 +120,7 @@ export const Footer: React.FC = () => {
             <ul className="space-y-2.5 text-sm">
               <li>
                 <Link to="/services?cat=academic" className="text-[#5C6E82] hover:text-[#20B6A3] transition-colors">
-                  Academic &amp; Research
-                </Link>
-              </li>
-              <li>
-                <Link to="/services?cat=graphic" className="text-[#5C6E82] hover:text-[#20B6A3] transition-colors">
-                  Creative Graphic Design
-                </Link>
-              </li>
-              <li>
-                <Link to="/services?cat=uiux" className="text-[#5C6E82] hover:text-[#20B6A3] transition-colors">
-                  UI/UX &amp; Digital Design
+                  Academic Documentation Formatting
                 </Link>
               </li>
               <li>
@@ -139,8 +129,13 @@ export const Footer: React.FC = () => {
                 </Link>
               </li>
               <li>
-                <Link to="/services?cat=support" className="text-[#5C6E82] hover:text-[#20B6A3] transition-colors">
-                  Digital Document Support
+                <Link to="/services?cat=graphic" className="text-[#5C6E82] hover:text-[#20B6A3] transition-colors">
+                  Graphic Design
+                </Link>
+              </li>
+              <li>
+                <Link to="/services?cat=uiux" className="text-[#5C6E82] hover:text-[#20B6A3] transition-colors">
+                  UI/UX &amp; Digital Design
                 </Link>
               </li>
             </ul>

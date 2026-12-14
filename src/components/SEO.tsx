@@ -17,8 +17,8 @@ const PAGE_SEO: Record<string, { title: string; description: string }> = {
     description: 'Learn about our mission, precision standards, and how Easy Way Documenting bridges the gap between raw research and publication-grade perfection.',
   },
   '/services': {
-    title: 'Our Services | 60+ Documentation & Design Solutions',
-    description: 'Explore all 60+ specialized services in IEEE formatting, thesis styling, symposium posters, Figma UI/UX, and fast digital document support.',
+    title: 'Our Services | Documentation, Web Development & Design Solutions',
+    description: 'Explore specialized services across Academic Documentation Formatting, Website Development, Graphic Design, and UI/UX & Digital Design.',
   },
   '/how-it-works': {
     title: 'How It Works | 4 Simple Steps to Publication-Ready Work',

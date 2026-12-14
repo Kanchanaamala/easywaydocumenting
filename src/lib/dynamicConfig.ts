@@ -25,11 +25,9 @@ export const DEFAULT_OUTPUT_FORMATS: string[] = [
 
 export const DEFAULT_CUSTOMER_TYPES: string[] = [
   'Student',
-  'Research Scholar',
   'Faculty',
-  'Institution',
-  'Business',
-  'Individual',
+  'Research Scholar',
+  'Other',
 ];
 
 export const DEFAULT_REFERRAL_SOURCES: string[] = [
@@ -107,13 +105,22 @@ export const fetchDynamicConfig = async (): Promise<DynamicConfigBundle> => {
       map.set(row.key, row.value);
     });
 
+    const allowedCategoryNames = new Set([
+      'Academic Documentation Formatting',
+      'Website Development',
+      'Graphic Design',
+      'UI/UX & Digital Design',
+    ]);
+
     const rawServices = map.get(CONFIG_KEYS.SERVICES);
     let resolvedServices: ServiceItem[] = defaults.services;
-    if (Array.isArray(rawServices)) {
-      const hasWebDev = rawServices.some((s: ServiceItem) => s?.categoryId === 'webdev');
-      resolvedServices = hasWebDev
-        ? rawServices
-        : [...rawServices, ...ALL_SERVICES.filter((s) => s.categoryId === 'webdev')];
+    if (Array.isArray(rawServices) && rawServices.length > 0) {
+      const hasLegacyOrMismatched = rawServices.some(
+        (s: ServiceItem) => !s?.category || !allowedCategoryNames.has(s.category)
+      );
+      if (!hasLegacyOrMismatched) {
+        resolvedServices = rawServices;
+      }
     }
 
     return {
@@ -124,9 +131,7 @@ export const fetchDynamicConfig = async (): Promise<DynamicConfigBundle> => {
       outputFormats: Array.isArray(map.get(CONFIG_KEYS.OUTPUT_FORMATS))
         ? map.get(CONFIG_KEYS.OUTPUT_FORMATS)
         : defaults.outputFormats,
-      customerTypes: Array.isArray(map.get(CONFIG_KEYS.CUSTOMER_TYPES))
-        ? map.get(CONFIG_KEYS.CUSTOMER_TYPES)
-        : defaults.customerTypes,
+      customerTypes: DEFAULT_CUSTOMER_TYPES,
       referralSources: Array.isArray(map.get(CONFIG_KEYS.REFERRAL_SOURCES))
         ? Array.from(
             new Set([...DEFAULT_REFERRAL_SOURCES, ...map.get(CONFIG_KEYS.REFERRAL_SOURCES)])

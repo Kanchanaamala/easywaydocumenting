@@ -60,19 +60,24 @@ export const generateEnquiryWhatsAppMessage = (data: WhatsAppNotificationPayload
     ``,
     `Enquiry ID: ${data.enquiryId}`,
     `Name: ${data.customerName}`,
+    `Customer Type: ${data.customerType}`,
     `Mobile: ${fullPhone}`,
     `Email: ${data.customerEmail}`,
-    `College: ${data.organization || 'Not specified'}`,
-    data.department ? `Department: ${data.department}` : null,
-    `City: ${data.city || 'Not specified'}`,
-    `State: ${data.state || 'Not specified'}`,
-    `Country: ${data.country || 'Not specified'}`,
-    `Service: ${servicesLabel}`,
-    `Project: ${data.projectTitle}`,
-    `Deadline: ${data.expectedDelivery}`,
-    `How did you find us?: ${data.referralSource || 'Not specified'}`,
+    `Service Category: ${data.selectedCategory}`,
+    data.selectedServices.length > 0 && data.selectedServices.join(', ') !== data.selectedCategory
+      ? `Selected Service(s): ${servicesLabel}`
+      : null,
+    data.requirements?.trim() ? `Requirement: ${data.requirements.trim()}` : null,
+    data.referralSource?.trim() ? `How did you find us?: ${data.referralSource.trim()}` : null,
+    data.organization?.trim() ? `College/Org: ${data.organization.trim()}` : null,
+    data.city?.trim() || data.state?.trim() || data.country?.trim()
+      ? `Location: ${[data.city, data.state, data.country].filter(Boolean).join(', ')}`
+      : null,
+    data.expectedDelivery?.trim() && data.expectedDelivery !== 'To be discussed'
+      ? `Deadline: ${data.expectedDelivery}`
+      : null,
     ``,
-    `Please check the admin panel for complete details and uploaded files.`,
+    `Please check the admin panel for complete enquiry details.`,
     data.adminLink ? `Admin Panel: ${data.adminLink}` : null,
   ];
 

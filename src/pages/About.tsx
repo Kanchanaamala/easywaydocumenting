@@ -99,8 +99,8 @@ export const About: React.FC = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
             <div>
-              <span className="block text-3xl sm:text-4xl font-extrabold text-[#17283C] font-['Poppins',sans-serif]">80+</span>
-              <span className="text-xs sm:text-sm text-[#5C6E82] font-medium mt-1 block">Full-Stack Services</span>
+              <span className="block text-3xl sm:text-4xl font-extrabold text-[#17283C] font-['Poppins',sans-serif]">24</span>
+              <span className="text-xs sm:text-sm text-[#5C6E82] font-medium mt-1 block">Core Specialized Services</span>
             </div>
             <div>
               <span className="block text-3xl sm:text-4xl font-extrabold text-[#20B6A3] font-['Poppins',sans-serif]">99.8%</span>

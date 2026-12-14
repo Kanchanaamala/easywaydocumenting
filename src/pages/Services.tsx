@@ -75,7 +75,7 @@ export const Services: React.FC = () => {
               Our Professional Services
             </h1>
             <p className="text-gray-300 text-sm sm:text-base leading-relaxed">
-              Browse all specialized solutions across Academic Documentation, Graphic Design, UI/UX Design, Website Development, and Digital Document Support. Select any service to enquire or get an instant quote.
+              Browse all specialized solutions across Academic Documentation Formatting, Website Development, Graphic Design, and UI/UX &amp; Digital Design. Select any service to enquire or get a quote.
             </p>
           </div>
         </div>

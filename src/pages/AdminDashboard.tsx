@@ -479,7 +479,18 @@ export const AdminDashboard: React.FC = () => {
         item.projectTitle.toLowerCase().includes(q);
 
       const matchesStatus = statusFilter === 'All' || item.status === statusFilter;
-      const matchesCategory = categoryFilter === 'All' || item.selectedCategory === categoryFilter;
+      const matchesCategory =
+        categoryFilter === 'All' ||
+        item.selectedCategory === categoryFilter ||
+        (categoryFilter === 'Academic Documentation Formatting' &&
+          item.selectedCategory.toLowerCase().includes('academic')) ||
+        (categoryFilter === 'Website Development' &&
+          item.selectedCategory.toLowerCase().includes('web')) ||
+        (categoryFilter === 'Graphic Design' &&
+          item.selectedCategory.toLowerCase().includes('graphic')) ||
+        (categoryFilter === 'UI/UX & Digital Design' &&
+          (item.selectedCategory.toLowerCase().includes('ui/ux') ||
+            item.selectedCategory.toLowerCase().includes('ui')));
       const matchesCustomerType =
         customerTypeFilter === 'All' || item.customer.customerType === customerTypeFilter;
 
@@ -708,7 +719,7 @@ export const AdminDashboard: React.FC = () => {
       {
         customerName: fbCustomerName.trim(),
         email: fbEmail.trim() || 'client@feedback.local',
-        serviceUsed: fbServiceUsed.trim() || 'Academic & Research Documentation',
+        serviceUsed: fbServiceUsed.trim() || 'Academic Documentation Formatting',
         overallRating: Number(fbOverallRating) || 5,
         qualityRating: Number(fbQualityRating) || 5,
         deliveryRating: Number(fbDeliveryRating) || 5,
@@ -989,11 +1000,10 @@ export const AdminDashboard: React.FC = () => {
       return;
     }
     const catMap: Record<ServiceCategoryId, string> = {
-      academic: 'Academic & Research Documentation',
-      graphic: 'Graphic Design Services',
-      uiux: 'UI/UX & Digital Design Services',
-      webdev: 'Website Development Services',
-      support: 'Digital & Document Support Services',
+      academic: 'Academic Documentation Formatting',
+      webdev: 'Website Development',
+      graphic: 'Graphic Design',
+      uiux: 'UI/UX & Digital Design',
     };
     const featuresArr = newServiceFeatures
       .split(',')
@@ -1646,11 +1656,10 @@ export const AdminDashboard: React.FC = () => {
                     className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold bg-white text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3] shadow-xs cursor-pointer"
                   >
                     <option value="All">All Categories</option>
-                    <option value="Academic & Research Documentation">Academic &amp; Research</option>
-                    <option value="Graphic Design Services">Graphic Design</option>
-                    <option value="UI/UX & Digital Design Services">UI/UX &amp; Digital</option>
-                    <option value="Website Development Services">Website Development</option>
-                    <option value="Digital & Document Support Services">Digital Support</option>
+                    <option value="Academic Documentation Formatting">Academic Documentation Formatting</option>
+                    <option value="Website Development">Website Development</option>
+                    <option value="Graphic Design">Graphic Design</option>
+                    <option value="UI/UX & Digital Design">UI/UX &amp; Digital Design</option>
                   </select>
 
                   <select
@@ -3126,11 +3135,10 @@ export const AdminDashboard: React.FC = () => {
                         }
                         className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#20B6A3] bg-white font-medium text-[#17283C]"
                       >
-                        <option value="academic">Academic &amp; Research Documentation</option>
-                        <option value="graphic">Graphic Design Services</option>
-                        <option value="uiux">UI/UX &amp; Digital Design Services</option>
-                        <option value="webdev">Website Development Services</option>
-                        <option value="support">Digital &amp; Document Support Services</option>
+                        <option value="academic">Academic Documentation Formatting</option>
+                        <option value="webdev">Website Development</option>
+                        <option value="graphic">Graphic Design</option>
+                        <option value="uiux">UI/UX &amp; Digital Design</option>
                       </select>
                     </div>
                   </div>
@@ -3230,10 +3238,9 @@ export const AdminDashboard: React.FC = () => {
                     {[
                       { id: 'all', label: 'All Services' },
                       { id: 'academic', label: 'Academic' },
-                      { id: 'graphic', label: 'Graphic' },
+                      { id: 'webdev', label: 'Website Dev' },
+                      { id: 'graphic', label: 'Graphic Design' },
                       { id: 'uiux', label: 'UI/UX' },
-                      { id: 'webdev', label: 'Web Dev' },
-                      { id: 'support', label: 'Digital Support' },
                     ].map((tab) => (
                       <button
                         key={tab.id}

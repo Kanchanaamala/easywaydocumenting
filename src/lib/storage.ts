@@ -11,7 +11,14 @@ export interface Customer {
   city?: string;
   state?: string;
   country?: string;
-  customerType: 'Student' | 'Research Scholar' | 'Faculty' | 'Institution' | 'Business' | 'Individual';
+  customerType:
+    | 'Student'
+    | 'Faculty'
+    | 'Research Scholar'
+    | 'Other'
+    | 'Institution'
+    | 'Business'
+    | 'Individual';
   createdAt: string;
 }
 
@@ -239,6 +246,16 @@ export const saveProjectEnquiry = async (
       });
     }
 
+    const safeProjectTitle =
+      (enquiryData.projectTitle || '').trim() ||
+      `${enquiryData.selectedServices[0] || enquiryData.selectedCategory} Enquiry`;
+    const safeRequirements =
+      (enquiryData.requirements || '').trim() || 'No additional requirement details provided.';
+    const safeFormattingStyle = (enquiryData.formattingStyle || '').trim() || 'Standard';
+    const safeExpectedDelivery = (enquiryData.expectedDelivery || '').trim() || 'To be discussed';
+    const safePreferredFormat =
+      (enquiryData.preferredOutputFormat || '').trim() || 'Standard Delivery';
+
     const baseRow = {
       id: generatedId,
       customer_id: enquiryData.customerId,
@@ -249,12 +266,12 @@ export const saveProjectEnquiry = async (
       customer_type: enquiryData.customer.customerType,
       selected_category: enquiryData.selectedCategory,
       selected_services: enquiryData.selectedServices,
-      project_title: enquiryData.projectTitle,
-      requirements: enquiryData.requirements,
+      project_title: safeProjectTitle,
+      requirements: safeRequirements,
       number_of_pages: enquiryData.numberOfPages || null,
-      formatting_style: enquiryData.formattingStyle,
-      expected_delivery: enquiryData.expectedDelivery,
-      preferred_format: enquiryData.preferredOutputFormat,
+      formatting_style: safeFormattingStyle,
+      expected_delivery: safeExpectedDelivery,
+      preferred_format: safePreferredFormat,
       additional_instructions: enquiryData.additionalInstructions || null,
       reference_links: enquiryData.referenceLinks || null,
       budget: enquiryData.budget || null,

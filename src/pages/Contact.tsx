@@ -25,7 +25,7 @@ export const Contact: React.FC = () => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [serviceOfInterest, setServiceOfInterest] = useState('Academic & Research Documentation');
+  const [serviceOfInterest, setServiceOfInterest] = useState('Academic Documentation Formatting');
   const [message, setMessage] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -382,11 +382,10 @@ export const Contact: React.FC = () => {
                           fieldErrors.serviceOfInterest ? 'border-rose-400 bg-rose-50/40' : 'border-gray-200'
                         }`}
                       >
-                        <option value="Academic & Research Documentation">Academic &amp; Research Documentation</option>
-                        <option value="Graphic Design Services">Graphic Design Services</option>
-                        <option value="UI/UX & Digital Design Services">UI/UX &amp; Digital Design Services</option>
-                        <option value="Website Development Services">Website Development Services</option>
-                        <option value="Digital & Document Support Services">Digital &amp; Document Support Services</option>
+                        <option value="Academic Documentation Formatting">Academic Documentation Formatting</option>
+                        <option value="Website Development">Website Development</option>
+                        <option value="Graphic Design">Graphic Design</option>
+                        <option value="UI/UX & Digital Design">UI/UX &amp; Digital Design</option>
                         <option value="General Question / Quotation">General Question / Quotation</option>
                       </select>
                       {fieldErrors.serviceOfInterest && (

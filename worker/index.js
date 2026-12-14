@@ -5,18 +5,11 @@
  * Secrets are read ONLY from Cloudflare Worker environment bindings (never exposed to browser).
  */
 
-const ALLOWED_REFERRAL_SOURCES = new Set([
-  'Instagram',
-  'Facebook',
-  'WhatsApp',
-  'WhatsApp Channel',
-  'Telegram',
-  'Google Search',
-  'Website',
-  'LinkedIn',
-  'Friend / Referral',
-  'College / Campus',
-  'Other',
+const ALLOWED_SERVICE_CATEGORIES = new Set([
+  'Academic Documentation Formatting',
+  'Website Development',
+  'Graphic Design',
+  'UI/UX & Digital Design',
 ]);
 
 const jsonResponse = (body, status = 200) =>
@@ -40,21 +33,8 @@ const validateEnquiryPayload = (body) => {
   const errors = {};
   const name = String(body.customerName || '').trim();
   const email = String(body.customerEmail || '').trim();
-  const countryCode = String(body.countryCode || '+91').trim();
   const rawPhone = String(body.customerPhone || '').trim();
-  const phoneDigits = rawPhone.replace(/[^0-9]/g, '');
-  const organization = String(body.organization || '').trim();
-  const department = String(body.department || '').trim();
-  const city = String(body.city || '').trim();
-  const state = String(body.state || '').trim();
-  const country = String(body.country || '').trim();
   const category = String(body.selectedCategory || '').trim();
-  const services = Array.isArray(body.selectedServices) ? body.selectedServices : [];
-  const projectTitle = String(body.projectTitle || '').trim();
-  const requirements = String(body.requirements || '').trim();
-  const numberOfPages = String(body.numberOfPages || '').trim();
-  const expectedDelivery = String(body.expectedDelivery || '').trim();
-  const referralSource = String(body.referralSource || '').trim();
 
   if (name.length < 2 || !/[a-zA-Z]/.test(name)) {
     errors.fullName = 'Valid full name is required.';
@@ -62,33 +42,18 @@ const validateEnquiryPayload = (body) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
     errors.email = 'Valid email address is required.';
   }
-  if (!/^\d+$/.test(rawPhone)) {
-    errors.phone = 'Phone must contain numeric digits only.';
-  } else if (countryCode === '+91' && !/^[6-9]\d{9}$/.test(phoneDigits)) {
-    errors.phone = 'Indian mobile number must be exactly 10 digits starting with 6-9.';
-  } else if (phoneDigits.length < 7 || phoneDigits.length > 15) {
-    errors.phone = 'Valid mobile number is required.';
+  if (!/^\d{10}$/.test(rawPhone)) {
+    errors.phone = 'Mobile number must be exactly 10 numeric digits.';
   }
-  if (organization.length < 2) errors.organization = 'Institution / Company is required.';
-  if (department.length < 2) errors.department = 'Department is required.';
-  if (city.length < 2) errors.city = 'City is required.';
-  if (state.length < 2) errors.state = 'State is required.';
-  if (country.length < 2) errors.country = 'Country is required.';
-  if (!category) errors.selectedCategory = 'Service category is required.';
-  if (services.length === 0) errors.selectedServices = 'At least one service is required.';
-  if (projectTitle.length < 3) errors.projectTitle = 'Project title is required.';
-  if (requirements.length < 10) errors.requirements = 'Project description must be at least 10 characters.';
-  if (!numberOfPages) errors.numberOfPages = 'Number of pages / slides / designs is required.';
-  if (!expectedDelivery) errors.expectedDelivery = 'Delivery date is required.';
-  if (!ALLOWED_REFERRAL_SOURCES.has(referralSource)) {
-    errors.referralSource = 'Please select a valid referral source.';
+  if (!category || !ALLOWED_SERVICE_CATEGORIES.has(category)) {
+    errors.selectedCategory = 'Please select one of the four valid service categories.';
   }
 
   return errors;
 };
 
 /**
- * Verifies the enquiry row exists in Supabase (or inserts if sent from server path)
+ * Verifies the enquiry row exists in Supabase
  * and generates 7-day signed URLs for attached files using SUPABASE_SERVICE_ROLE_KEY.
  */
 const verifySupabaseAndSignFiles = async (env, enquiryId, files) => {
@@ -98,7 +63,7 @@ const verifySupabaseAndSignFiles = async (env, enquiryId, files) => {
   if (!supabaseUrl || !serviceRoleKey) {
     return {
       verifiedInDb: false,
-      signedFiles: files.map((f) => ({ ...f, signedUrl: null })),
+      signedFiles: (files || []).map((f) => ({ ...f, signedUrl: null })),
       reason: 'Supabase service role secret is not configured on backend.',
     };
   }
@@ -109,7 +74,6 @@ const verifySupabaseAndSignFiles = async (env, enquiryId, files) => {
     'Content-Type': 'application/json',
   };
 
-  // Confirm row actually exists in project_enquiries before sending notifications
   const checkRes = await fetch(
     `${supabaseUrl}/rest/v1/project_enquiries?id=eq.${encodeURIComponent(enquiryId)}&select=id,created_at`,
     { headers }
@@ -130,7 +94,6 @@ const verifySupabaseAndSignFiles = async (env, enquiryId, files) => {
     };
   }
 
-  // Generate short-lived signed download URLs (7 days = 604800 seconds) for Admin Email
   const signedFiles = await Promise.all(
     (files || []).map(async (file) => {
       if (!file?.storagePath) return { ...file, signedUrl: null };
@@ -178,26 +141,27 @@ const sendWhatsAppCloudNotification = async (env, payload) => {
   }
 
   const fullPhone = `${payload.countryCode || '+91'} ${payload.customerPhone}`.trim();
-  const servicesText = Array.isArray(payload.selectedServices)
-    ? payload.selectedServices.join(', ')
-    : payload.selectedCategory;
+  const servicesList =
+    Array.isArray(payload.selectedServices) && payload.selectedServices.length > 0
+      ? payload.selectedServices.join(', ')
+      : payload.selectedCategory;
+  const requirementText = String(payload.requirements || '').trim() || 'Not specified';
+  const referralText = String(payload.referralSource || '').trim() || 'Not specified';
 
   const formattedMessage = [
     'NEW CUSTOMER ENQUIRY – EASYWAY DOCUMENTING',
     '',
+    `Enquiry ID: ${payload.enquiryId}`,
     `Name: ${payload.customerName}`,
+    `Customer Type: ${payload.customerType || 'Student'}`,
     `Mobile: ${fullPhone}`,
     `Email: ${payload.customerEmail}`,
-    `College: ${payload.organization}`,
-    `City: ${payload.city}`,
-    `State: ${payload.state}`,
-    `Country: ${payload.country}`,
-    `Service: ${servicesText}`,
-    `Project: ${payload.projectTitle}`,
-    `Deadline: ${payload.expectedDelivery}`,
-    `How did you find us?: ${payload.referralSource}`,
+    `Category: ${payload.selectedCategory}`,
+    `Service(s): ${servicesList}`,
+    `Requirement: ${requirementText}`,
+    `How did you find us?: ${referralText}`,
     '',
-    'Please check the admin panel for complete details and uploaded files.',
+    'Please check the admin panel for full details.',
   ].join('\n');
 
   const templateName = (env.WHATSAPP_TEMPLATE_NAME || '').trim();
@@ -217,14 +181,11 @@ const sendWhatsAppCloudNotification = async (env, payload) => {
                 { type: 'text', text: String(payload.customerName).slice(0, 60) },
                 { type: 'text', text: fullPhone.slice(0, 30) },
                 { type: 'text', text: String(payload.customerEmail).slice(0, 60) },
-                { type: 'text', text: String(payload.organization).slice(0, 60) },
-                { type: 'text', text: String(payload.city).slice(0, 40) },
-                { type: 'text', text: String(payload.state).slice(0, 40) },
-                { type: 'text', text: String(payload.country).slice(0, 40) },
-                { type: 'text', text: servicesText.slice(0, 120) },
-                { type: 'text', text: String(payload.projectTitle).slice(0, 100) },
-                { type: 'text', text: String(payload.expectedDelivery).slice(0, 30) },
-                { type: 'text', text: String(payload.referralSource).slice(0, 40) },
+                { type: 'text', text: String(payload.customerType || 'Student').slice(0, 30) },
+                { type: 'text', text: String(payload.selectedCategory).slice(0, 60) },
+                { type: 'text', text: servicesList.slice(0, 120) },
+                { type: 'text', text: requirementText.slice(0, 120) },
+                { type: 'text', text: referralText.slice(0, 40) },
               ],
             },
           ],
@@ -339,6 +300,13 @@ const sendAdminAndCustomerEmails = async (env, payload, signedFiles) => {
     timeStyle: 'short',
   });
 
+  const selectedServicesText =
+    Array.isArray(payload.selectedServices) && payload.selectedServices.length > 0
+      ? payload.selectedServices.join(', ')
+      : payload.selectedCategory;
+  const requirementText = String(payload.requirements || '').trim() || 'Not specified';
+  const referralText = String(payload.referralSource || '').trim() || 'Not specified';
+
   const fileItemsHtml =
     signedFiles.length > 0
       ? signedFiles
@@ -350,40 +318,33 @@ const sendAdminAndCustomerEmails = async (env, payload, signedFiles) => {
             return `<li style="margin-bottom:6px;"><strong>${escapeHtml(f.fileName)}</strong> (${kb} KB)${downloadAnchor}</li>`;
           })
           .join('')
-      : '<li>No files attached</li>';
+      : '';
 
   const adminHtml = `
     <div style="font-family:Inter,Arial,sans-serif;background:#F7F5F0;padding:24px;color:#263445;">
-      <div style="max-width:640px;margin:0 auto;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb;">
+      <div style="max-width:600px;margin:0 auto;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb;">
         <div style="background:#17283C;color:#FFFFFF;padding:20px 24px;">
           <h2 style="margin:0;font-size:20px;">New Customer Enquiry – Easyway Documenting</h2>
           <p style="margin:6px 0 0;font-size:12px;color:#20B6A3;">Enquiry ID: ${escapeHtml(payload.enquiryId)} &bull; Submitted: ${escapeHtml(submittedAt)} IST</p>
         </div>
         <div style="padding:24px;font-size:13px;line-height:1.6;">
           <table style="width:100%;border-collapse:collapse;">
-            <tr><td style="padding:6px 0;color:#5C6E82;width:170px;"><strong>Full Name:</strong></td><td>${escapeHtml(payload.customerName)}</td></tr>
-            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Mobile / WhatsApp:</strong></td><td>${escapeHtml(fullPhone)}</td></tr>
-            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Email:</strong></td><td>${escapeHtml(payload.customerEmail)}</td></tr>
-            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Institution / Company:</strong></td><td>${escapeHtml(payload.organization)}</td></tr>
-            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Department:</strong></td><td>${escapeHtml(payload.department)}</td></tr>
-            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Location:</strong></td><td>${escapeHtml(payload.city)}, ${escapeHtml(payload.state)}, ${escapeHtml(payload.country)}</td></tr>
+            <tr><td style="padding:6px 0;color:#5C6E82;width:160px;"><strong>Full Name:</strong></td><td>${escapeHtml(payload.customerName)}</td></tr>
+            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Customer Type:</strong></td><td>${escapeHtml(payload.customerType || 'Student')}</td></tr>
+            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Mobile Number:</strong></td><td>${escapeHtml(fullPhone)}</td></tr>
+            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Email Address:</strong></td><td>${escapeHtml(payload.customerEmail)}</td></tr>
             <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Service Category:</strong></td><td>${escapeHtml(payload.selectedCategory)}</td></tr>
-            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Selected Service(s):</strong></td><td>${escapeHtml((payload.selectedServices || []).join(', '))}</td></tr>
-            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Project Title:</strong></td><td>${escapeHtml(payload.projectTitle)}</td></tr>
-            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Pages / Slides / Designs:</strong></td><td>${escapeHtml(payload.numberOfPages)}</td></tr>
-            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Delivery Date:</strong></td><td>${escapeHtml(payload.expectedDelivery)}</td></tr>
-            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>How did you find us?:</strong></td><td><strong>${escapeHtml(payload.referralSource)}</strong></td></tr>
+            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>Specific Service(s):</strong></td><td>${escapeHtml(selectedServicesText)}</td></tr>
+            <tr><td style="padding:6px 0;color:#5C6E82;"><strong>How did you find us?:</strong></td><td>${escapeHtml(referralText)}</td></tr>
           </table>
           <div style="margin-top:16px;padding:12px 14px;background:#F7F5F0;border-radius:10px;">
-            <strong>Project Description:</strong><br/>${escapeHtml(payload.requirements).replace(/\n/g, '<br/>')}
+            <strong>Requirement Details:</strong><br/>${escapeHtml(requirementText).replace(/\n/g, '<br/>')}
           </div>
-          <div style="margin-top:12px;padding:12px 14px;background:#F7F5F0;border-radius:10px;">
-            <strong>Additional Requirements:</strong><br/>${escapeHtml(payload.additionalInstructions || 'None')}
-          </div>
-          <div style="margin-top:16px;">
-            <strong>Uploaded Files (${signedFiles.length}):</strong>
-            <ul style="padding-left:18px;margin-top:6px;">${fileItemsHtml}</ul>
-          </div>
+          ${
+            fileItemsHtml
+              ? `<div style="margin-top:16px;"><strong>Uploaded Files (${signedFiles.length}):</strong><ul style="padding-left:18px;margin-top:6px;">${fileItemsHtml}</ul></div>`
+              : ''
+          }
           ${
             payload.adminLink
               ? `<p style="margin-top:20px;"><a href="${escapeHtml(payload.adminLink)}" style="display:inline-block;background:#20B6A3;color:#FFFFFF;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:bold;">Open Enquiry in Admin Panel</a></p>`
@@ -402,12 +363,11 @@ const sendAdminAndCustomerEmails = async (env, payload, signedFiles) => {
         </div>
         <div style="padding:24px;font-size:14px;line-height:1.7;">
           <p>Dear ${escapeHtml(payload.customerName)},</p>
-          <p>We have successfully received your requirements. Our team will review your enquiry and contact you shortly.</p>
+          <p>We have successfully received your enquiry. Our team will review your requirement and contact you shortly.</p>
           <div style="background:#F7F5F0;padding:14px;border-radius:10px;font-size:13px;margin:16px 0;">
             <strong>Reference ID:</strong> ${escapeHtml(payload.enquiryId)}<br/>
-            <strong>Project Title:</strong> ${escapeHtml(payload.projectTitle)}<br/>
-            <strong>Selected Service(s):</strong> ${escapeHtml((payload.selectedServices || []).join(', '))}<br/>
-            <strong>Requested Deadline:</strong> ${escapeHtml(payload.expectedDelivery)}
+            <strong>Service Category:</strong> ${escapeHtml(payload.selectedCategory)}<br/>
+            <strong>Selected Service(s):</strong> ${escapeHtml(selectedServicesText)}
           </div>
           <p style="margin-top:18px;font-weight:bold;color:#17283C;">Simplifying Documents. Amplifying Creativity.</p>
           <p style="font-size:12px;color:#5C6E82;margin-top:6px;">Easy Way Documenting &bull; WhatsApp: +91 98842 15538 &bull; easywaydocumenting@gmail.com</p>
@@ -467,7 +427,6 @@ export default {
           return jsonResponse({ ok: false, error: 'Missing saved enquiryId.' }, 400);
         }
 
-        // Verify enquiry saved in Supabase & sign file download links before sending notifications
         const { verifiedInDb, signedFiles, reason: dbReason } = await verifySupabaseAndSignFiles(
           env,
           enquiryId,
