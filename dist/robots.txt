@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /admin
 
-Sitemap: https://easywaydocumenting.com/sitemap.xml
+Sitemap: https://easywaydocumenting.easywaydocs.workers.dev/sitemap.xml

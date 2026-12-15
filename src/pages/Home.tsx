@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   GraduationCap,
@@ -19,10 +19,13 @@ import {
 import { SERVICE_CATEGORIES, type ServiceItem } from '../data/servicesData';
 import { subscribeApprovedFeedback, type CustomerFeedback } from '../lib/storage';
 import { getDefaultConfigBundle, subscribeDynamicConfig } from '../lib/dynamicConfig';
+import { trackEvent } from '../lib/analytics';
 
 export const Home: React.FC = () => {
   const [testimonials, setTestimonials] = useState<CustomerFeedback[]>([]);
   const [servicesList, setServicesList] = useState<ServiceItem[]>(() => getDefaultConfigBundle().services);
+  const serviceSectionRef = useRef<HTMLElement | null>(null);
+  const contactSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const unsubFeedback = subscribeApprovedFeedback((items) => {
@@ -31,9 +34,40 @@ export const Home: React.FC = () => {
     const unsubConfig = subscribeDynamicConfig((cfg) => {
       setServicesList(cfg.services);
     });
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      const seen = new Set<string>();
+      observer = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            if (entry.target === serviceSectionRef.current && !seen.has('service')) {
+              seen.add('service');
+              void trackEvent('service_section_view', {
+                buttonId: 'home_four_pillars',
+                dedupKey: `service_section_view:home:${new Date().toISOString().slice(0, 13)}`,
+              });
+            }
+            if (entry.target === contactSectionRef.current && !seen.has('contact')) {
+              seen.add('contact');
+              void trackEvent('contact_section_view', {
+                buttonId: 'home_bottom_cta',
+                dedupKey: `contact_section_view:home:${new Date().toISOString().slice(0, 13)}`,
+              });
+            }
+          });
+        },
+        { threshold: 0.25 }
+      );
+      if (serviceSectionRef.current) observer.observe(serviceSectionRef.current);
+      if (contactSectionRef.current) observer.observe(contactSectionRef.current);
+    }
+
     return () => {
       unsubFeedback();
       unsubConfig();
+      observer?.disconnect();
     };
   }, []);
 
@@ -75,6 +109,7 @@ export const Home: React.FC = () => {
               <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-4 pt-2">
                 <Link
                   to="/submit"
+                  onClick={() => void trackEvent('quotation_click', { buttonId: 'hero_submit_project' })}
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 bg-[#17283C] hover:bg-[#20B6A3] active:scale-95 text-white text-base font-semibold px-7 py-3.5 rounded-xl shadow-lg shadow-[#17283C]/20 hover:shadow-xl hover:shadow-[#20B6A3]/30 hover:-translate-y-0.5 transition-all duration-200 group"
                 >
                   <span>Submit Your Project</span>
@@ -83,6 +118,7 @@ export const Home: React.FC = () => {
 
                 <Link
                   to="/services"
+                  onClick={() => void trackEvent('service_click', { buttonId: 'hero_explore_services' })}
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-white hover:bg-gray-50 active:scale-95 text-[#17283C] border-2 border-[#17283C]/15 hover:border-[#17283C] text-base font-semibold px-7 py-3.5 rounded-xl shadow-xs hover:shadow transition-all duration-200"
                 >
                   <span>Explore Our Services</span>
@@ -186,7 +222,7 @@ export const Home: React.FC = () => {
       </section>
 
       {/* 2. TRUST SECTION: Four Service Highlights */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <section ref={serviceSectionRef} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="text-center max-w-3xl mx-auto mb-12">
           <span className="text-xs font-bold uppercase tracking-wider text-[#20B6A3]">What We Specialize In</span>
           <h2 className="text-2xl sm:text-3xl font-bold font-['Poppins',sans-serif] text-[#17283C] mt-1">
@@ -227,6 +263,12 @@ export const Home: React.FC = () => {
                 <div className="pt-5 mt-4 border-t border-gray-100">
                   <Link
                     to={`/services?cat=${cat.id}`}
+                    onClick={() =>
+                      void trackEvent('service_click', {
+                        serviceCategory: cat.name,
+                        buttonId: `home_pillar_${cat.id}`,
+                      })
+                    }
                     className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#17283C] group-hover:text-[#20B6A3] transition-colors"
                   >
                     <span>Browse All Services</span>
@@ -464,6 +506,13 @@ export const Home: React.FC = () => {
                 <div className="pt-4 border-t border-gray-200/80 flex items-center justify-between">
                   <Link
                     to={`/submit?service=${encodeURIComponent(service.name)}&cat=${encodeURIComponent(service.category)}`}
+                    onClick={() =>
+                      void trackEvent('service_click', {
+                        serviceCategory: service.category,
+                        subservice: service.name,
+                        buttonId: `home_popular_${service.id}`,
+                      })
+                    }
                     className="inline-flex items-center gap-1.5 bg-[#17283C] hover:bg-[#20B6A3] active:scale-95 text-white text-xs font-semibold px-4 py-2 rounded-lg transition-colors group"
                   >
                     <span>Enquire Now</span>
@@ -519,7 +568,7 @@ export const Home: React.FC = () => {
       )}
 
       {/* 7. BOTTOM BANNER CTA */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <section ref={contactSectionRef} className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="rounded-3xl bg-gradient-to-r from-[#17283C] via-[#1E3652] to-[#17283C] text-white p-8 sm:p-12 lg:p-16 relative overflow-hidden shadow-2xl hover-lift">
           <div className="relative z-10 max-w-3xl space-y-5 text-center sm:text-left">
             <span className="inline-block px-3 py-1 rounded-full bg-[#20B6A3]/20 border border-[#20B6A3]/40 text-[#20B6A3] text-xs font-bold uppercase tracking-wider animate-pulse-glow">
@@ -534,6 +583,7 @@ export const Home: React.FC = () => {
             <div className="flex flex-col sm:flex-row items-center gap-4 pt-4 justify-center sm:justify-start">
               <Link
                 to="/submit"
+                onClick={() => void trackEvent('quotation_click', { buttonId: 'home_bottom_submit' })}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-[#20B6A3] hover:bg-[#1aa392] active:scale-95 text-white font-bold text-sm px-7 py-3.5 rounded-xl shadow-lg shadow-[#20B6A3]/30 hover:-translate-y-0.5 transition-all"
               >
                 <span>Submit Your Project Now</span>
@@ -543,6 +593,7 @@ export const Home: React.FC = () => {
                 href="https://wa.me/919884215538"
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => void trackEvent('whatsapp_enquiry_click', { buttonId: 'home_bottom_whatsapp' })}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 active:scale-95 text-white font-semibold text-sm px-6 py-3.5 rounded-xl border border-white/20 transition-all"
               >
                 <span>WhatsApp: +91 98842 15538</span>

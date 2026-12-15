@@ -15,6 +15,7 @@ import {
   type NotificationDispatchResult,
 } from '../lib/notifications';
 import { isValidEmail, isValidName } from '../lib/validation';
+import { getCurrentAttribution, trackEvent } from '../lib/analytics';
 import confetti from 'canvas-confetti';
 import {
   CheckCircle2,
@@ -70,6 +71,7 @@ export const Submit: React.FC = () => {
   const [referralSource, setReferralSource] = useState('');
 
   // Submission & Feedback State
+  const formStartTrackedRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionSuccess, setSubmissionSuccess] = useState(false);
   const [generatedEnquiryId, setGeneratedEnquiryId] = useState('');
@@ -103,6 +105,18 @@ export const Submit: React.FC = () => {
       setSelectedCategory(preSelectedCategory);
     }
   }, [preSelectedService, preSelectedCategory, dynamicServices]);
+
+  const markFormStarted = () => {
+    if (formStartTrackedRef.current) return;
+    formStartTrackedRef.current = true;
+    const attr = getCurrentAttribution();
+    void trackEvent('form_start', {
+      serviceCategory: selectedCategory || undefined,
+      subservice: selectedServices[0] || undefined,
+      buttonId: 'enquiry_form_start',
+      dedupKey: `form_start:${attr.sessionId}`,
+    });
+  };
 
   const clearFieldError = (field: string) => {
     setErrorMessage('');
@@ -202,6 +216,14 @@ export const Submit: React.FC = () => {
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
       setErrorMessage(Object.values(errors)[0]);
+      void trackEvent('form_error', {
+        serviceCategory: selectedCategory || undefined,
+        buttonId: 'enquiry_form_validation',
+        metadata: {
+          errorCount: Object.keys(errors).length,
+          firstField: Object.keys(errors)[0],
+        },
+      });
       window.scrollTo({ top: 120, behavior: 'smooth' });
       return;
     }
@@ -211,6 +233,7 @@ export const Submit: React.FC = () => {
     setIsSubmitting(true);
 
     try {
+      const attr = getCurrentAttribution();
       const effectiveServices =
         selectedServices.length > 0 ? selectedServices : [selectedCategory];
       const projectTitleSummary =
@@ -239,6 +262,16 @@ export const Submit: React.FC = () => {
         preferredOutputFormat: 'Standard Delivery',
         referralSource: referralSource.trim() || undefined,
         files: [],
+        visitorId: attr.visitorId,
+        sessionId: attr.sessionId,
+        utmSource: attr.utmSource,
+        utmMedium: attr.utmMedium,
+        utmCampaign: attr.utmCampaign,
+        utmContent: attr.utmContent,
+        utmTerm: attr.utmTerm,
+        firstTouchSource: attr.firstTouchSource,
+        lastTouchSource: attr.lastTouchSource,
+        isTest: attr.isTest,
       };
 
       const result = await saveProjectEnquiry(enquiryData, []);
@@ -249,6 +282,18 @@ export const Submit: React.FC = () => {
         setSubmittedTimestamp(savedTimestamp);
         setSubmissionSuccess(true);
         window.scrollTo({ top: 0, behavior: 'smooth' });
+
+        void trackEvent('form_submit', {
+          serviceCategory: selectedCategory,
+          subservice: effectiveServices[0],
+          buttonId: 'enquiry_form_submit_success',
+          dedupKey: `form_submit:${result.enquiryId}`,
+          metadata: {
+            customerType,
+            hasReferral: Boolean(referralSource.trim()),
+            servicesCount: effectiveServices.length,
+          },
+        });
 
         const adminLink = `${window.location.origin}/admin?enquiry=${result.enquiryId}`;
         const notificationPayload = {
@@ -425,6 +470,13 @@ export const Submit: React.FC = () => {
                 href={fallbackWhatsAppUrl}
                 target="_blank"
                 rel="noreferrer"
+                onClick={() =>
+                  void trackEvent('whatsapp_enquiry_click', {
+                    serviceCategory: selectedCategory,
+                    subservice: selectedServices[0],
+                    buttonId: 'submit_success_whatsapp',
+                  })
+                }
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-[#25D366] hover:bg-[#1ebe5d] text-white text-xs sm:text-sm font-bold px-6 py-3 rounded-xl shadow-md transition-all"
               >
                 <MessageCircle className="w-4 h-4" />
@@ -467,6 +519,7 @@ export const Submit: React.FC = () => {
       <section className="max-w-2xl mx-auto px-4 sm:px-6 -mt-6">
         <form
           onSubmit={handleSubmit}
+          onFocusCapture={markFormStarted}
           noValidate
           className="bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-gray-100 space-y-6"
         >

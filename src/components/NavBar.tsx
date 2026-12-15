@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Logo from './Logo';
+import { trackEvent } from '../lib/analytics';
 import { Menu, X, ArrowRight } from 'lucide-react';
 
 export const NavBar: React.FC = () => {
@@ -71,6 +72,7 @@ export const NavBar: React.FC = () => {
           <div className="hidden md:flex items-center gap-3">
             <Link
               to="/submit"
+              onClick={() => void trackEvent('quotation_click', { buttonId: 'navbar_get_started' })}
               className="inline-flex items-center gap-2 bg-[#20B6A3] hover:bg-[#1aa392] active:scale-95 text-white text-sm font-bold px-6 py-2.5 rounded-full shadow-md shadow-[#20B6A3]/20 hover:shadow-lg hover:shadow-[#20B6A3]/30 hover:-translate-y-0.5 transition-all duration-200 group"
             >
               <span>Get Started</span>
@@ -120,7 +122,13 @@ export const NavBar: React.FC = () => {
           })}
           <div className="pt-3 border-t border-gray-100 flex items-center justify-between px-2 text-xs text-[#5C6E82]">
             <span>Easy Way Documenting</span>
-            <a href="https://wa.me/919884215538" target="_blank" rel="noreferrer" className="text-[#20B6A3] font-semibold hover:underline">
+            <a
+              href="https://wa.me/919884215538"
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => void trackEvent('whatsapp_click', { buttonId: 'mobile_drawer_whatsapp' })}
+              className="text-[#20B6A3] font-semibold hover:underline"
+            >
               WhatsApp: +91 98842 15538
             </a>
           </div>

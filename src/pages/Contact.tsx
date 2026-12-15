@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Phone,
   Mail,
@@ -12,6 +12,7 @@ import {
 import confetti from 'canvas-confetti';
 import { saveContactMessage } from '../lib/storage';
 import { isValidEmail, isValidName, isValidPhone } from '../lib/validation';
+import { trackEvent } from '../lib/analytics';
 
 const InstagramIcon: React.FC<{ className?: string }> = ({ className = "w-5 h-5" }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -31,6 +32,13 @@ export const Contact: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState('');
+
+  useEffect(() => {
+    void trackEvent('contact_section_view', {
+      buttonId: 'contact_page',
+      dedupKey: `contact_section_view:contact:${new Date().toISOString().slice(0, 13)}`,
+    });
+  }, []);
 
   const clearFieldError = (field: string) => {
     setSubmitError('');
@@ -150,6 +158,7 @@ export const Contact: React.FC = () => {
                 href="https://wa.me/919884215538"
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => void trackEvent('whatsapp_enquiry_click', { buttonId: 'contact_whatsapp_card' })}
                 className="bg-white rounded-2xl p-5 border border-emerald-100 hover:border-emerald-400 shadow-sm hover:shadow-md transition-all flex items-center justify-between group"
               >
                 <div className="flex items-center gap-4">
@@ -171,6 +180,7 @@ export const Contact: React.FC = () => {
               {/* Click-to-call Card */}
               <a
                 href="tel:+919884215538"
+                onClick={() => void trackEvent('phone_click', { buttonId: 'contact_phone_card' })}
                 className="bg-white rounded-2xl p-5 border border-gray-100 hover:border-[#17283C] shadow-sm hover:shadow-md transition-all flex items-center justify-between group"
               >
                 <div className="flex items-center gap-4">
@@ -189,6 +199,7 @@ export const Contact: React.FC = () => {
               {/* Email Card */}
               <a
                 href="mailto:easywaydocumenting@gmail.com"
+                onClick={() => void trackEvent('email_click', { buttonId: 'contact_email_card' })}
                 className="bg-white rounded-2xl p-5 border border-gray-100 hover:border-[#F2A65A] shadow-sm hover:shadow-md transition-all flex items-center justify-between group"
               >
                 <div className="flex items-center gap-4">
@@ -211,6 +222,7 @@ export const Contact: React.FC = () => {
                 href="https://www.instagram.com/easy_way_documenting/"
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => void trackEvent('instagram_click', { buttonId: 'contact_instagram_card' })}
                 className="bg-white rounded-2xl p-5 border border-gray-100 hover:border-[#E1306C] shadow-sm hover:shadow-md transition-all flex items-center justify-between group"
               >
                 <div className="flex items-center gap-4">

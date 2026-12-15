@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import Logo from './Logo';
 import { Phone, Mail, Send, ExternalLink, Heart } from 'lucide-react';
+import { trackEvent } from '../lib/analytics';
 
 const InstagramIcon: React.FC<{ className?: string }> = ({ className = "w-5 h-5" }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -36,6 +37,7 @@ export const Footer: React.FC = () => {
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Chat on WhatsApp"
+                onClick={() => void trackEvent('whatsapp_click', { buttonId: 'footer_whatsapp_icon' })}
                 className="w-10 h-10 rounded-xl bg-[#F7F5F0] hover:bg-[#20B6A3] border border-gray-200 flex items-center justify-center transition-all duration-200 text-[#17283C] hover:text-white"
               >
                 <Phone className="w-5 h-5" />
@@ -45,15 +47,27 @@ export const Footer: React.FC = () => {
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Follow on Instagram"
+                onClick={() => void trackEvent('instagram_click', { buttonId: 'footer_instagram_icon' })}
                 className="w-10 h-10 rounded-xl bg-[#F7F5F0] hover:bg-[#E1306C] border border-gray-200 flex items-center justify-center transition-all duration-200 text-[#17283C] hover:text-white"
               >
                 <InstagramIcon className="w-5 h-5" />
+              </a>
+              <a
+                href="https://www.facebook.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Follow on Facebook"
+                onClick={() => void trackEvent('facebook_click', { buttonId: 'footer_facebook_icon' })}
+                className="w-10 h-10 rounded-xl bg-[#F7F5F0] hover:bg-[#1877F2] border border-gray-200 flex items-center justify-center transition-all duration-200 text-[#17283C] hover:text-white font-bold text-sm"
+              >
+                f
               </a>
               <a
                 href="https://t.me/EasyWayDocumenting"
                 target="_blank"
                 rel="noopener noreferrer"
                 title="Join Telegram Channel"
+                onClick={() => void trackEvent('service_click', { buttonId: 'footer_telegram_icon' })}
                 className="w-10 h-10 rounded-xl bg-[#F7F5F0] hover:bg-[#0088cc] border border-gray-200 flex items-center justify-center transition-all duration-200 text-[#17283C] hover:text-white"
               >
                 <Send className="w-5 h-5" />
@@ -61,6 +75,7 @@ export const Footer: React.FC = () => {
               <a
                 href="mailto:easywaydocumenting@gmail.com"
                 title="Email Us"
+                onClick={() => void trackEvent('email_click', { buttonId: 'footer_email_icon' })}
                 className="w-10 h-10 rounded-xl bg-[#F7F5F0] hover:bg-[#F2A65A] border border-gray-200 flex items-center justify-center transition-all duration-200 text-[#17283C] hover:text-white"
               >
                 <Mail className="w-5 h-5" />
@@ -150,6 +165,7 @@ export const Footer: React.FC = () => {
               <li>
                 <a
                   href="tel:+919884215538"
+                  onClick={() => void trackEvent('phone_click', { buttonId: 'footer_phone_link' })}
                   className="flex items-center gap-2.5 text-[#5C6E82] hover:text-[#20B6A3] transition-colors group"
                 >
                   <Phone className="w-4 h-4 text-[#20B6A3] shrink-0" />
@@ -161,6 +177,7 @@ export const Footer: React.FC = () => {
                   href="https://wa.me/919884215538"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => void trackEvent('whatsapp_click', { buttonId: 'footer_whatsapp_text' })}
                   className="flex items-center gap-2.5 text-[#5C6E82] hover:text-[#20B6A3] transition-colors"
                 >
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -170,6 +187,7 @@ export const Footer: React.FC = () => {
               <li>
                 <a
                   href="mailto:easywaydocumenting@gmail.com"
+                  onClick={() => void trackEvent('email_click', { buttonId: 'footer_email_link' })}
                   className="flex items-center gap-2 text-[#5C6E82] hover:text-[#20B6A3] transition-colors"
                 >
                   <Mail className="w-4 h-4 text-[#20B6A3] shrink-0" />
@@ -181,6 +199,7 @@ export const Footer: React.FC = () => {
                   href="https://www.instagram.com/easy_way_documenting/"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => void trackEvent('instagram_click', { buttonId: 'footer_instagram_text' })}
                   className="flex items-center gap-2.5 text-[#5C6E82] hover:text-[#20B6A3] transition-colors text-xs"
                 >
                   <InstagramIcon className="w-4 h-4 text-[#E1306C] shrink-0" />
@@ -208,8 +227,8 @@ export const Footer: React.FC = () => {
         <div className="pt-8 pb-6 sm:pb-2 sm:pr-20 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#5C6E82]">
           <p>© 2026 Easy Way Documenting. All Rights Reserved.</p>
           <div className="flex items-center gap-6">
-            <Link to="/about" className="hover:text-[#17283C] transition-colors">Privacy Policy</Link>
-            <Link to="/about" className="hover:text-[#17283C] transition-colors">Terms of Service</Link>
+            <Link to="/privacy-policy" className="hover:text-[#17283C] transition-colors">Privacy Policy</Link>
+            <Link to="/terms" className="hover:text-[#17283C] transition-colors">Terms of Service</Link>
             <span className="flex items-center gap-1 text-[#5C6E82]">
               Crafted with <Heart className="w-3.5 h-3.5 text-[#F2A65A] fill-current" /> for researchers &amp; creators
             </span>

@@ -5,6 +5,7 @@ import {
   type ServiceItem,
 } from '../data/servicesData';
 import { getDefaultConfigBundle, subscribeDynamicConfig } from '../lib/dynamicConfig';
+import { trackEvent } from '../lib/analytics';
 import {
   Search,
   ArrowRight,
@@ -21,6 +22,10 @@ export const Services: React.FC = () => {
   const [servicesList, setServicesList] = useState<ServiceItem[]>(() => getDefaultConfigBundle().services);
 
   useEffect(() => {
+    void trackEvent('service_section_view', {
+      buttonId: 'services_catalog_page',
+      dedupKey: `service_section_view:catalog:${new Date().toISOString().slice(0, 13)}`,
+    });
     return subscribeDynamicConfig((cfg) => {
       setServicesList(cfg.services);
     });
@@ -114,6 +119,7 @@ export const Services: React.FC = () => {
               </span>
               <Link
                 to="/submit"
+                onClick={() => void trackEvent('quotation_click', { buttonId: 'services_get_custom_quote' })}
                 className="bg-[#20B6A3] hover:bg-[#1aa392] active:scale-95 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-sm transition-all shrink-0"
               >
                 Get a Custom Quote
@@ -225,7 +231,14 @@ export const Services: React.FC = () => {
                 {/* Bottom Buttons: Enquire & View Details */}
                 <div className="pt-4 border-t border-gray-100 flex items-center justify-between gap-2">
                   <button
-                    onClick={() => setActiveModalService(service)}
+                    onClick={() => {
+                      setActiveModalService(service);
+                      void trackEvent('service_click', {
+                        serviceCategory: service.category,
+                        subservice: service.name,
+                        buttonId: `view_details_${service.id}`,
+                      });
+                    }}
                     className="text-xs font-semibold text-[#5C6E82] hover:text-[#17283C] px-2 py-1.5 rounded hover:bg-gray-100 transition-colors"
                   >
                     View Details
@@ -233,6 +246,13 @@ export const Services: React.FC = () => {
 
                   <Link
                     to={`/submit?service=${encodeURIComponent(service.name)}&cat=${encodeURIComponent(service.category)}`}
+                    onClick={() =>
+                      void trackEvent('service_click', {
+                        serviceCategory: service.category,
+                        subservice: service.name,
+                        buttonId: `enquire_${service.id}`,
+                      })
+                    }
                     className="inline-flex items-center gap-1.5 bg-[#17283C] hover:bg-[#20B6A3] active:scale-95 text-white text-xs font-semibold px-4 py-2 rounded-xl transition-all shadow-sm group-hover:shadow"
                   >
                     <span>Enquire</span>
@@ -319,6 +339,7 @@ export const Services: React.FC = () => {
           <div className="flex items-center gap-3 shrink-0">
             <Link
               to="/submit"
+              onClick={() => void trackEvent('quotation_click', { buttonId: 'services_bottom_cta' })}
               className="bg-[#17283C] hover:bg-[#20B6A3] active:scale-95 text-white text-xs font-semibold px-5 py-3 rounded-xl transition-colors"
             >
               Multi-Service Form
@@ -327,6 +348,7 @@ export const Services: React.FC = () => {
               href="https://wa.me/919884215538"
               target="_blank"
               rel="noopener noreferrer"
+              onClick={() => void trackEvent('whatsapp_enquiry_click', { buttonId: 'services_bottom_whatsapp' })}
               className="bg-[#20B6A3] hover:bg-[#1aa392] active:scale-95 text-white text-xs font-semibold px-5 py-3 rounded-xl transition-colors"
             >
               WhatsApp Us

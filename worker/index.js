@@ -12,6 +12,28 @@ const ALLOWED_SERVICE_CATEGORIES = new Set([
   'UI/UX & Digital Design',
 ]);
 
+const ALLOWED_TRACK_EVENTS = new Set([
+  'page_view',
+  'whatsapp_click',
+  'whatsapp_enquiry_click',
+  'instagram_click',
+  'facebook_click',
+  'phone_click',
+  'email_click',
+  'service_click',
+  'service_section_view',
+  'contact_section_view',
+  'form_start',
+  'form_submit',
+  'form_error',
+  'quotation_click',
+  'file_download',
+  'scroll_25',
+  'scroll_50',
+  'scroll_75',
+  'scroll_90',
+]);
+
 const jsonResponse = (body, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -405,6 +427,59 @@ export default {
           emailService: Boolean(env.EMAIL_API_KEY),
         },
       });
+    }
+
+    if (url.pathname === '/api/track') {
+      if (request.method !== 'POST') {
+        return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405);
+      }
+
+      try {
+        const body = await request.json();
+        const eventName = String(body.eventName || '').trim();
+        const sessionId = String(body.sessionId || '').trim();
+        const visitorId = String(body.visitorId || '').trim();
+
+        if (!ALLOWED_TRACK_EVENTS.has(eventName) || sessionId.length < 8 || visitorId.length < 8) {
+          return jsonResponse({ ok: false, error: 'Invalid analytics event payload.' }, 400);
+        }
+
+        const supabaseUrl = (env.SUPABASE_URL || '').trim().replace(/\/$/, '');
+        const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+        if (!supabaseUrl || !serviceRoleKey) {
+          return jsonResponse({ ok: true, mode: 'validated-noop' });
+        }
+
+        const insertRes = await fetch(`${supabaseUrl}/rest/v1/rpc/record_analytics_event`, {
+          method: 'POST',
+          headers: {
+            apikey: serviceRoleKey,
+            Authorization: `Bearer ${serviceRoleKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            p_id: `ev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+            p_dedup_key: body.dedupKey ? String(body.dedupKey).slice(0, 120) : null,
+            p_event_name: eventName,
+            p_session_id: sessionId.slice(0, 64),
+            p_visitor_id: visitorId.slice(0, 64),
+            p_page_url: String(body.pageUrl || '/').slice(0, 200),
+            p_service_category: body.serviceCategory ? String(body.serviceCategory).slice(0, 80) : null,
+            p_subservice: body.subservice ? String(body.subservice).slice(0, 80) : null,
+            p_button_id: body.buttonId ? String(body.buttonId).slice(0, 80) : null,
+            p_traffic_source: String(body.trafficSource || 'Direct').slice(0, 60),
+            p_campaign: body.campaign ? String(body.campaign).slice(0, 100) : null,
+            p_device_category: String(body.deviceCategory || 'Desktop').slice(0, 20),
+            p_browser_category: String(body.browserCategory || 'Other').slice(0, 30),
+            p_metadata: {},
+            p_is_test: Boolean(body.isTest),
+          }),
+        });
+
+        return jsonResponse({ ok: insertRes.ok }, insertRes.ok ? 200 : 502);
+      } catch {
+        return jsonResponse({ ok: false, error: 'Malformed analytics payload.' }, 400);
+      }
     }
 
     if (url.pathname === '/api/submit-enquiry') {

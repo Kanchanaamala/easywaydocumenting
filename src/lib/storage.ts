@@ -43,14 +43,70 @@ export interface StagedUploadInput {
   category: 'raw_content' | 'reference_template' | 'additional_ref';
 }
 
+export const PIPELINE_STAGES = [
+  'New enquiry',
+  'Contacted',
+  'Follow-up required',
+  'Quotation sent',
+  'Negotiation',
+  'Confirmed',
+  'Work in progress',
+  'Completed',
+  'Lost / Not interested',
+] as const;
+
+export type PipelineStage = (typeof PIPELINE_STAGES)[number];
+
 export type EnquiryStatus =
+  | PipelineStage
   | 'New'
-  | 'Contacted'
   | 'Under Review'
   | 'Quotation Sent'
   | 'In Progress'
-  | 'Completed'
   | 'Cancelled';
+
+export const normalizePipelineStage = (rawStatus?: string): PipelineStage => {
+  switch ((rawStatus || '').trim()) {
+    case 'New':
+    case 'New enquiry':
+      return 'New enquiry';
+    case 'Contacted':
+      return 'Contacted';
+    case 'Under Review':
+    case 'Follow-up required':
+      return 'Follow-up required';
+    case 'Quotation Sent':
+    case 'Quotation sent':
+      return 'Quotation sent';
+    case 'Negotiation':
+      return 'Negotiation';
+    case 'Confirmed':
+      return 'Confirmed';
+    case 'In Progress':
+    case 'Work in progress':
+      return 'Work in progress';
+    case 'Completed':
+      return 'Completed';
+    case 'Cancelled':
+    case 'Lost / Not interested':
+      return 'Lost / Not interested';
+    default:
+      return 'New enquiry';
+  }
+};
+
+export interface LeadActivityRecord {
+  id: string;
+  enquiryId: string;
+  actionType: string;
+  oldStatus?: string;
+  newStatus?: string;
+  confirmedAmount?: number;
+  followUpDate?: string;
+  note?: string;
+  actorEmail?: string;
+  createdAt: string;
+}
 
 export interface ProjectEnquiry {
   id: string; // e.g. EWD-2026-8942
@@ -72,6 +128,18 @@ export interface ProjectEnquiry {
   submissionDate: string;
   status: EnquiryStatus;
   adminNotes?: string;
+  visitorId?: string;
+  sessionId?: string;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  utmContent?: string;
+  utmTerm?: string;
+  firstTouchSource?: string;
+  lastTouchSource?: string;
+  confirmedAmount?: number;
+  followUpDate?: string;
+  isTest?: boolean;
 }
 
 export interface CustomerFeedback {
@@ -134,8 +202,23 @@ export const mapRowToEnquiry = (row: any): ProjectEnquiry => ({
   referralSource: row.referral_source || undefined,
   files: Array.isArray(row.files) ? row.files : [],
   submissionDate: row.created_at || new Date().toISOString(),
-  status: (row.status as EnquiryStatus) || 'New',
+  status: normalizePipelineStage(row.status),
   adminNotes: row.admin_notes || undefined,
+  visitorId: row.visitor_id || undefined,
+  sessionId: row.session_id || undefined,
+  utmSource: row.utm_source || undefined,
+  utmMedium: row.utm_medium || undefined,
+  utmCampaign: row.utm_campaign || undefined,
+  utmContent: row.utm_content || undefined,
+  utmTerm: row.utm_term || undefined,
+  firstTouchSource: row.first_touch_source || undefined,
+  lastTouchSource: row.last_touch_source || undefined,
+  confirmedAmount:
+    row.confirmed_amount !== null && row.confirmed_amount !== undefined
+      ? Number(row.confirmed_amount)
+      : undefined,
+  followUpDate: row.follow_up_date || undefined,
+  isTest: Boolean(row.is_test),
 });
 
 const mapRowToFeedback = (row: any): CustomerFeedback => ({
@@ -282,7 +365,7 @@ export const saveProjectEnquiry = async (
       created_at: submissionDate,
     };
 
-    // 2. Insert project enquiry row into Supabase PostgreSQL (with extended location/department columns)
+    // 2. Insert project enquiry row into Supabase PostgreSQL (with attribution & location columns)
     let { error: insertError } = await supabase.from('project_enquiries').insert([
       {
         ...baseRow,
@@ -291,6 +374,16 @@ export const saveProjectEnquiry = async (
         city: enquiryData.customer.city || null,
         state: enquiryData.customer.state || null,
         country: enquiryData.customer.country || null,
+        visitor_id: enquiryData.visitorId || null,
+        session_id: enquiryData.sessionId || null,
+        utm_source: enquiryData.utmSource || null,
+        utm_medium: enquiryData.utmMedium || null,
+        utm_campaign: enquiryData.utmCampaign || null,
+        utm_content: enquiryData.utmContent || null,
+        utm_term: enquiryData.utmTerm || null,
+        first_touch_source: enquiryData.firstTouchSource || null,
+        last_touch_source: enquiryData.lastTouchSource || null,
+        is_test: Boolean(enquiryData.isTest),
       },
     ]);
 
@@ -380,25 +473,107 @@ export const updateEnquiryStatus = async (
   newStatus: EnquiryStatus,
   adminNotes?: string
 ): Promise<{ ok: boolean; error?: string }> => {
+  return updateEnquiryLeadDetails(id, { status: newStatus, adminNotes });
+};
+
+export interface LeadUpdateInput {
+  status?: EnquiryStatus;
+  adminNotes?: string;
+  confirmedAmount?: number | null;
+  followUpDate?: string | null;
+  oldStatus?: string;
+  actorEmail?: string;
+  activityNote?: string;
+}
+
+export const updateEnquiryLeadDetails = async (
+  id: string,
+  updates: LeadUpdateInput
+): Promise<{ ok: boolean; error?: string }> => {
   if (!isSupabaseConfigured) {
     return { ok: false, error: 'Supabase is not configured.' };
   }
 
-  const updatePayload: Record<string, any> = { status: newStatus };
-  if (adminNotes !== undefined) {
-    updatePayload.admin_notes = adminNotes;
-  }
+  const updatePayload: Record<string, any> = {};
+  if (updates.status !== undefined) updatePayload.status = updates.status;
+  if (updates.adminNotes !== undefined) updatePayload.admin_notes = updates.adminNotes;
+  if (updates.confirmedAmount !== undefined) updatePayload.confirmed_amount = updates.confirmedAmount;
+  if (updates.followUpDate !== undefined) updatePayload.follow_up_date = updates.followUpDate || null;
 
-  const { error } = await supabase
+  let { error } = await supabase
     .from('project_enquiries')
     .update(updatePayload)
     .eq('id', id);
 
+  // Graceful fallback if v3 columns (`confirmed_amount`, `follow_up_date`) are not yet migrated
+  if (
+    error &&
+    (error.code === '42703' || error.message?.toLowerCase().includes('column'))
+  ) {
+    const corePayload: Record<string, any> = {};
+    if (updates.status !== undefined) corePayload.status = updates.status;
+    if (updates.adminNotes !== undefined) corePayload.admin_notes = updates.adminNotes;
+    const retry = await supabase.from('project_enquiries').update(corePayload).eq('id', id);
+    error = retry.error;
+  }
+
   if (error) {
-    console.error('Failed to update enquiry status:', error);
+    console.error('Failed to update enquiry lead details:', error);
     return { ok: false, error: error.message };
   }
+
+  // Record audit trail entry in lead_activity (best-effort if v3 migration ran)
+  try {
+    await supabase.from('lead_activity').insert([
+      {
+        id: `la-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        enquiry_id: id,
+        action_type: updates.status !== updates.oldStatus ? 'status_change' : 'lead_update',
+        old_status: updates.oldStatus || null,
+        new_status: updates.status || null,
+        confirmed_amount: updates.confirmedAmount ?? null,
+        follow_up_date: updates.followUpDate || null,
+        note: updates.activityNote || updates.adminNotes || null,
+        actor_email: updates.actorEmail || null,
+      },
+    ]);
+  } catch {
+    // Ignore if table not created yet
+  }
+
   return { ok: true };
+};
+
+export const fetchLeadActivity = async (enquiryId?: string): Promise<LeadActivityRecord[]> => {
+  if (!isSupabaseConfigured) return [];
+  let query = supabase
+    .from('lead_activity')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(200);
+
+  if (enquiryId) {
+    query = query.eq('enquiry_id', enquiryId);
+  }
+
+  const { data, error } = await query;
+  if (error || !data) return [];
+
+  return data.map((row: any) => ({
+    id: row.id,
+    enquiryId: row.enquiry_id,
+    actionType: row.action_type || 'lead_update',
+    oldStatus: row.old_status || undefined,
+    newStatus: row.new_status || undefined,
+    confirmedAmount:
+      row.confirmed_amount !== null && row.confirmed_amount !== undefined
+        ? Number(row.confirmed_amount)
+        : undefined,
+    followUpDate: row.follow_up_date || undefined,
+    note: row.note || undefined,
+    actorEmail: row.actor_email || undefined,
+    createdAt: row.created_at || new Date().toISOString(),
+  }));
 };
 
 export const deleteProjectEnquiry = async (

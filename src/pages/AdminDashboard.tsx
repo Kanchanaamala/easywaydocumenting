@@ -5,6 +5,8 @@ import {
   getStoredEnquiries,
   getStoredFeedback,
   updateEnquiryStatus,
+  updateEnquiryLeadDetails,
+  fetchLeadActivity,
   deleteProjectEnquiry,
   deleteSingleEnquiryFile,
   updateFeedbackApproval,
@@ -14,18 +16,67 @@ import {
   getContactMessages,
   deleteContactMessage,
   mapRowToEnquiry,
+  PIPELINE_STAGES,
+  normalizePipelineStage,
   type ProjectEnquiry,
   type CustomerFeedback,
   type EnquiryStatus,
   type UploadedFileRecord,
   type ContactMessageRecord,
+  type LeadActivityRecord,
 } from '../lib/storage';
 import {
   getVisitorAnalyticsSummary,
   getEmptyAnalyticsSummary,
-  clearAllPageViews,
+  clearAnalyticsByRetentionDays,
+  fetchAnalyticsSessions,
+  fetchAnalyticsEvents,
+  fetchAnalyticsErrorLogs,
+  trackEvent,
+  getCurrentAttribution,
   type VisitorAnalyticsSummary,
+  type AnalyticsSessionRecord,
+  type AnalyticsEventRecord,
+  type AnalyticsErrorLogRecord,
 } from '../lib/analytics';
+import {
+  computeBusinessIntelligenceSnapshot,
+  type DateRangePreset,
+  type CustomDateRange,
+} from '../lib/analyticsSelectors';
+import {
+  fetchAnalyticsCampaigns,
+  createAnalyticsCampaign,
+  deleteAnalyticsCampaign,
+  fetchGrowthRecommendations,
+  evaluateAndSyncGrowthRecommendations,
+  updateGrowthRecommendationStatus,
+  fetchAnalyticsGoals,
+  saveAnalyticsGoal,
+  type CampaignRecord,
+  type GrowthRecommendationRecord,
+  type RecommendationStatus,
+  type AnalyticsGoalRecord,
+} from '../lib/biStorage';
+import {
+  DateRangeToolbar,
+  AnalyticsLoadingSkeleton,
+} from '../components/admin/AdminCharts';
+import {
+  AdminOverviewSection,
+  AdminLiveVisitorsSection,
+  AdminTrafficSection,
+  AdminClickEventsSection,
+  AdminServiceAnalyticsSection,
+  AdminBehaviourSection,
+} from '../components/admin/AdminBiOverviewSections';
+import {
+  AdminCampaignManagerSection,
+  AdminGrowthInsightsSection,
+  AdminRevenueSection,
+  AdminExportReportsSection,
+  AdminAnalyticsSettingsSection,
+} from '../components/admin/AdminGrowthAndReportsSections';
 import {
   fetchDynamicConfig,
   getDefaultConfigBundle,
@@ -41,7 +92,9 @@ import {
   addDynamicReferralSource,
   deleteDynamicReferralSource,
   saveNotificationSettings,
+  saveAnalyticsSettings,
   resetDynamicConfigToDefaults,
+  type AnalyticsSettingsConfig,
 } from '../lib/dynamicConfig';
 import {
   generateAdminReplyMessage,
@@ -129,13 +182,47 @@ export const AdminDashboard: React.FC = () => {
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [clearingAnalytics, setClearingAnalytics] = useState<boolean>(false);
 
-  // Active Tab: enquiries | analytics | feedback | messages | config
-  const [activeTab, setActiveTab] = useState<'enquiries' | 'analytics' | 'feedback' | 'messages' | 'config'>('enquiries');
+  type AdminDashboardTab =
+    | 'overview'
+    | 'live'
+    | 'traffic'
+    | 'clicks'
+    | 'services'
+    | 'behaviour'
+    | 'enquiries'
+    | 'campaigns'
+    | 'insights'
+    | 'revenue'
+    | 'export'
+    | 'settings'
+    | 'feedback'
+    | 'messages'
+    | 'config';
+
+  const [activeTab, setActiveTab] = useState<AdminDashboardTab>('overview');
+  const [datePreset, setDatePreset] = useState<DateRangePreset>('last_30_days');
+  const [customRange, setCustomRange] = useState<CustomDateRange>({
+    from: new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10),
+    to: new Date().toISOString().slice(0, 10),
+  });
+  const [includeTestTraffic, setIncludeTestTraffic] = useState<boolean>(false);
+
+  // BI Store State (actual live Supabase data only)
+  const [biSessions, setBiSessions] = useState<AnalyticsSessionRecord[]>([]);
+  const [biEvents, setBiEvents] = useState<AnalyticsEventRecord[]>([]);
+  const [biCampaigns, setBiCampaigns] = useState<CampaignRecord[]>([]);
+  const [biGoals, setBiGoals] = useState<AnalyticsGoalRecord[]>([]);
+  const [biInsights, setBiInsights] = useState<GrowthRecommendationRecord[]>([]);
+  const [biInsufficientData, setBiInsufficientData] = useState<boolean>(false);
+  const [biErrorLogs, setBiErrorLogs] = useState<AnalyticsErrorLogRecord[]>([]);
+  const [analyticsSettings, setAnalyticsSettings] = useState<AnalyticsSettingsConfig>(
+    () => getDefaultConfigBundle().analyticsSettings
+  );
 
   // Contact Messages State
   const [contactMessages, setContactMessages] = useState<ContactMessageRecord[]>([]);
 
-  // Enquiries State
+  // Enquiries & CRM Lead Modal State
   const [enquiries, setEnquiries] = useState<ProjectEnquiry[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('All');
@@ -145,9 +232,11 @@ export const AdminDashboard: React.FC = () => {
   const [dateToFilter, setDateToFilter] = useState<string>('');
   const [selectedEnquiry, setSelectedEnquiry] = useState<ProjectEnquiry | null>(null);
 
-  // Modal Editing State
-  const [modalStatus, setModalStatus] = useState<EnquiryStatus>('New');
+  const [modalStatus, setModalStatus] = useState<EnquiryStatus>('New enquiry');
   const [modalAdminNotes, setModalAdminNotes] = useState<string>('');
+  const [modalConfirmedAmount, setModalConfirmedAmount] = useState<string>('');
+  const [modalFollowUpDate, setModalFollowUpDate] = useState<string>('');
+  const [modalLeadHistory, setModalLeadHistory] = useState<LeadActivityRecord[]>([]);
   const [modalSaveSuccess, setModalSaveSuccess] = useState<boolean>(false);
 
   // Feedback State & Management
@@ -221,6 +310,12 @@ export const AdminDashboard: React.FC = () => {
       getContactMessages(),
       getVisitorAnalyticsSummary(),
       fetchDynamicConfig(),
+      fetchAnalyticsSessions(),
+      fetchAnalyticsEvents(),
+      fetchAnalyticsCampaigns(),
+      fetchAnalyticsGoals(),
+      fetchGrowthRecommendations(),
+      fetchAnalyticsErrorLogs(),
     ]);
 
     if (results[0].status === 'fulfilled') {
@@ -243,7 +338,14 @@ export const AdminDashboard: React.FC = () => {
       setReferralSources(cfg.referralSources);
       setNotifyEmailInput(cfg.notificationSettings.email);
       setNotifyWhatsAppInput(cfg.notificationSettings.whatsappNumber);
+      setAnalyticsSettings(cfg.analyticsSettings);
     }
+    if (results[5].status === 'fulfilled') setBiSessions(results[5].value);
+    if (results[6].status === 'fulfilled') setBiEvents(results[6].value);
+    if (results[7].status === 'fulfilled') setBiCampaigns(results[7].value);
+    if (results[8].status === 'fulfilled') setBiGoals(results[8].value);
+    if (results[9].status === 'fulfilled') setBiInsights(results[9].value);
+    if (results[10].status === 'fulfilled') setBiErrorLogs(results[10].value);
     setIsLoadingData(false);
   }, []);
 
@@ -354,12 +456,19 @@ export const AdminDashboard: React.FC = () => {
     };
   }, [isAuthenticated, reloadData]);
 
-  // When opening an enquiry modal, sync its status and notes
+  // When opening an enquiry modal, sync its CRM status, notes, confirmed order value, follow-up date & activity timeline
   useEffect(() => {
     if (selectedEnquiry) {
-      setModalStatus(selectedEnquiry.status);
+      setModalStatus(normalizePipelineStage(selectedEnquiry.status));
       setModalAdminNotes(selectedEnquiry.adminNotes || '');
+      setModalConfirmedAmount(
+        selectedEnquiry.confirmedAmount !== undefined ? String(selectedEnquiry.confirmedAmount) : ''
+      );
+      setModalFollowUpDate(selectedEnquiry.followUpDate || '');
       setModalSaveSuccess(false);
+      fetchLeadActivity(selectedEnquiry.id).then(setModalLeadHistory);
+    } else {
+      setModalLeadHistory([]);
     }
   }, [selectedEnquiry]);
 
@@ -478,7 +587,9 @@ export const AdminDashboard: React.FC = () => {
         (item.referralSource || '').toLowerCase().includes(q) ||
         item.projectTitle.toLowerCase().includes(q);
 
-      const matchesStatus = statusFilter === 'All' || item.status === statusFilter;
+      const matchesStatus =
+        statusFilter === 'All' ||
+        normalizePipelineStage(item.status) === normalizePipelineStage(statusFilter);
       const matchesCategory =
         categoryFilter === 'All' ||
         item.selectedCategory === categoryFilter ||
@@ -517,66 +628,232 @@ export const AdminDashboard: React.FC = () => {
     dateToFilter,
   ]);
 
-  // Enquiry KPI Summary Counters (Section 6)
+  // Unified Real-Data BI Snapshot bound dynamically to Date Filters
+  const biSnapshot = useMemo(
+    () =>
+      computeBusinessIntelligenceSnapshot(
+        biSessions,
+        biEvents,
+        enquiries,
+        datePreset,
+        customRange,
+        includeTestTraffic
+      ),
+    [biSessions, biEvents, enquiries, datePreset, customRange, includeTestTraffic]
+  );
+
+  // Enquiry CRM Summary Counters (Module 7)
   const enquiryKPIs = useMemo(() => {
     const total = enquiries.length;
-    const newCount = enquiries.filter((e) => e.status === 'New').length;
-    const contactedCount = enquiries.filter(
-      (e) =>
-        e.status === 'Contacted' ||
-        e.status === 'Under Review' ||
-        e.status === 'Quotation Sent'
+    const newCount = enquiries.filter(
+      (e) => normalizePipelineStage(e.status) === 'New enquiry'
     ).length;
-    const inProgressCount = enquiries.filter((e) => e.status === 'In Progress').length;
-    const completedCount = enquiries.filter((e) => e.status === 'Completed').length;
-    const cancelledCount = enquiries.filter((e) => e.status === 'Cancelled').length;
+    const pendingCount = enquiries.filter((e) => {
+      const s = normalizePipelineStage(e.status);
+      return (
+        s === 'New enquiry' ||
+        s === 'Contacted' ||
+        s === 'Follow-up required' ||
+        s === 'Quotation sent' ||
+        s === 'Negotiation'
+      );
+    }).length;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const followUpsDue = enquiries.filter((e) => {
+      const s = normalizePipelineStage(e.status);
+      return (
+        s === 'Follow-up required' ||
+        (e.followUpDate &&
+          e.followUpDate <= todayIso &&
+          s !== 'Confirmed' &&
+          s !== 'Work in progress' &&
+          s !== 'Completed' &&
+          s !== 'Lost / Not interested')
+      );
+    }).length;
+    const confirmedCount = enquiries.filter((e) => {
+      const s = normalizePipelineStage(e.status);
+      return s === 'Confirmed' || s === 'Work in progress' || s === 'Completed';
+    }).length;
+    const lostCount = enquiries.filter(
+      (e) => normalizePipelineStage(e.status) === 'Lost / Not interested'
+    ).length;
+    const confirmedRevenue = enquiries
+      .filter((e) => {
+        const s = normalizePipelineStage(e.status);
+        return s === 'Confirmed' || s === 'Work in progress' || s === 'Completed';
+      })
+      .reduce((sum, e) => sum + (e.confirmedAmount || 0), 0);
+
     return {
       total,
       newCount,
-      contactedCount,
-      inProgressCount,
-      completedCount,
-      cancelledCount,
+      pendingCount,
+      followUpsDue,
+      confirmedCount,
+      lostCount,
+      confirmedRevenue,
+      conversionPct: total > 0 ? Math.round((confirmedCount / total) * 100) : 0,
     };
   }, [enquiries]);
 
   // Update Status in Table directly
   const handleStatusChange = async (enquiryId: string, newStatus: EnquiryStatus) => {
-    const res = await updateEnquiryStatus(enquiryId, newStatus);
+    const oldEnquiry = enquiries.find((e) => e.id === enquiryId);
+    const res = await updateEnquiryLeadDetails(enquiryId, {
+      status: newStatus,
+      oldStatus: oldEnquiry?.status,
+      actorEmail: signedInAdminEmail,
+    });
     if (res.ok) {
       setEnquiries((prev) =>
         prev.map((e) => (e.id === enquiryId ? { ...e, status: newStatus } : e))
       );
       if (selectedEnquiry && selectedEnquiry.id === enquiryId) {
         setSelectedEnquiry({ ...selectedEnquiry, status: newStatus });
+        fetchLeadActivity(enquiryId).then(setModalLeadHistory);
       }
     } else {
       setDataError(res.error || 'Failed to update enquiry status.');
     }
   };
 
-  // Save Status & Notes from inside Details Modal
+  // Save Lead Pipeline Stage, Follow-up Date, Confirmed Order ₹ & Notes inside Modal
   const handleSaveModalUpdates = async () => {
     if (!selectedEnquiry) return;
-    const res = await updateEnquiryStatus(selectedEnquiry.id, modalStatus, modalAdminNotes);
+    const parsedAmount =
+      modalConfirmedAmount.trim() !== '' && !Number.isNaN(Number(modalConfirmedAmount))
+        ? Number(modalConfirmedAmount)
+        : null;
+
+    const res = await updateEnquiryLeadDetails(selectedEnquiry.id, {
+      status: modalStatus,
+      adminNotes: modalAdminNotes,
+      confirmedAmount: parsedAmount,
+      followUpDate: modalFollowUpDate.trim() || null,
+      oldStatus: selectedEnquiry.status,
+      actorEmail: signedInAdminEmail,
+    });
     if (res.ok) {
+      const updatedFields = {
+        status: modalStatus,
+        adminNotes: modalAdminNotes,
+        confirmedAmount: parsedAmount ?? undefined,
+        followUpDate: modalFollowUpDate.trim() || undefined,
+      };
       setEnquiries((prev) =>
-        prev.map((e) =>
-          e.id === selectedEnquiry.id
-            ? { ...e, status: modalStatus, adminNotes: modalAdminNotes }
-            : e
-        )
+        prev.map((e) => (e.id === selectedEnquiry.id ? { ...e, ...updatedFields } : e))
       );
       setSelectedEnquiry({
         ...selectedEnquiry,
-        status: modalStatus,
-        adminNotes: modalAdminNotes,
+        ...updatedFields,
       });
+      fetchLeadActivity(selectedEnquiry.id).then(setModalLeadHistory);
       setModalSaveSuccess(true);
       setTimeout(() => setModalSaveSuccess(false), 2500);
     } else {
       alert(res.error || 'Failed to save changes.');
     }
+  };
+
+  const handleCreateCampaign = async (input: {
+    campaignName: string;
+    source: string;
+    medium: string;
+    description?: string;
+    targetPath: string;
+    trackedUrl: string;
+  }) => {
+    const res = await createAnalyticsCampaign(input);
+    if (res.ok && res.record) {
+      setBiCampaigns((prev) => [res.record!, ...prev]);
+      showToast(`Created campaign "${input.campaignName}"!`);
+    } else {
+      showToast(res.error || 'Failed to create campaign (run v3 analytics migration first).', 'error');
+    }
+  };
+
+  const handleDeleteCampaign = async (id: string) => {
+    const ok = await deleteAnalyticsCampaign(id);
+    if (ok) {
+      setBiCampaigns((prev) => prev.filter((c) => c.id !== id));
+      showToast('Deleted campaign.', 'info');
+    }
+  };
+
+  const handleRefreshInsights = async () => {
+    const { insights, insufficientData } = await evaluateAndSyncGrowthRecommendations(biSnapshot);
+    setBiInsights(insights);
+    setBiInsufficientData(insufficientData);
+    showToast(
+      insufficientData
+        ? 'Insufficient data yet for recommendations.'
+        : `Evaluated ${insights.length} business growth insights.`,
+      insufficientData ? 'info' : 'success'
+    );
+  };
+
+  const handleUpdateInsightStatus = async (id: string, status: RecommendationStatus) => {
+    const res = await updateGrowthRecommendationStatus(id, status);
+    if (res.ok) {
+      setBiInsights((prev) => prev.map((r) => (r.id === id ? { ...r, status } : r)));
+      showToast(`Recommendation marked as ${status}.`);
+    }
+  };
+
+  const handleSaveAnalyticsSettings = async (next: AnalyticsSettingsConfig) => {
+    const res = await saveAnalyticsSettings(next);
+    if (res.success) {
+      setAnalyticsSettings(next);
+      showToast('Saved privacy and analytics preferences.');
+    } else {
+      showToast(res.error || 'Failed to save settings.', 'error');
+    }
+  };
+
+  const handleCreateGoal = async (g: {
+    title: string;
+    metricKey: string;
+    targetValue: number;
+    periodLabel: string;
+  }) => {
+    const res = await saveAnalyticsGoal(g);
+    if (res.ok && res.record) {
+      setBiGoals((prev) => [res.record!, ...prev]);
+      showToast(`Added goal "${g.title}".`);
+    } else {
+      showToast(res.error || 'Failed to save goal.', 'error');
+    }
+  };
+
+  const handlePurgeAnalyticsData = async (mode: 'retention' | 'test_only' | 'all') => {
+    const confirmMsg =
+      mode === 'test_only'
+        ? 'Delete all tagged test sessions, events, and test enquiries?'
+        : `Purge analytics records older than ${analyticsSettings.retentionDays} days?`;
+    if (!window.confirm(confirmMsg)) return;
+    setClearingAnalytics(true);
+    const days = mode === 'all' ? 0 : analyticsSettings.retentionDays;
+    const res = await clearAnalyticsByRetentionDays(days, mode === 'test_only');
+    setClearingAnalytics(false);
+    if (res.success) {
+      await reloadData();
+      showToast('Analytics cleanup completed.', 'info');
+    } else {
+      showToast(res.error || 'Cleanup failed.', 'error');
+    }
+  };
+
+  const handleSendTestEventSuite = async () => {
+    const attr = getCurrentAttribution();
+    await trackEvent('service_click', {
+      pageUrl: '/services',
+      serviceCategory: 'Academic Documentation Formatting',
+      buttonId: 'admin_qa_probe',
+      metadata: { isAdminProbe: true, sessionSample: attr.sessionId.slice(0, 8) },
+    });
+    await reloadData();
+    showToast('Triggered diagnostic event (toggle "Include Test Traffic" to view ?ewd_test=1 sessions).', 'info');
   };
 
   // Delete an Enquiry + its uploaded files
@@ -616,7 +893,12 @@ export const AdminDashboard: React.FC = () => {
     const { ok, error } = await downloadEnquiryFile(file.storagePath, file.fileName);
     setDownloadingFileId(null);
 
-    if (!ok) {
+    if (ok) {
+      void trackEvent('file_download', {
+        buttonId: `admin_file_${file.fileCategory}`,
+        metadata: { fileCategory: file.fileCategory },
+      });
+    } else {
       alert(`Could not download "${file.fileName}": ${error || 'Access denied'}`);
     }
   };
@@ -640,26 +922,6 @@ export const AdminDashboard: React.FC = () => {
       prev?.id === enquiry.id ? { ...prev, files: updatedFiles } : prev
     );
     showToast(`Deleted "${file.fileName}" from ${enquiry.id}.`, 'info');
-  };
-
-  // Clear website page view analytics logs
-  const handleClearAnalyticsLogs = async () => {
-    if (
-      !window.confirm(
-        'Clear all recorded website traffic page view logs? Enquiries, reviews, and messages will NOT be affected.'
-      )
-    ) {
-      return;
-    }
-    setClearingAnalytics(true);
-    const { ok, error } = await clearAllPageViews();
-    setClearingAnalytics(false);
-    if (!ok) {
-      showToast(error || 'Failed to clear website traffic logs.', 'error');
-      return;
-    }
-    setVisitorStats(getEmptyAnalyticsSummary());
-    showToast('Cleared all website traffic analytics logs.', 'info');
   };
 
   // Save Operations Notification Email & WhatsApp Target
@@ -822,8 +1084,12 @@ export const AdminDashboard: React.FC = () => {
       'Pages / Slides / Designs',
       'Delivery Date',
       'How Did You Find Us',
-      'Status',
-      'Budget',
+      'First-Touch Source',
+      'Last-Touch Source',
+      'UTM Campaign',
+      'Lead Stage',
+      'Confirmed Amount INR',
+      'Follow-Up Date',
       'Files Count',
       'Admin Notes',
     ];
@@ -849,8 +1115,12 @@ export const AdminDashboard: React.FC = () => {
       esc(e.numberOfPages || ''),
       esc(e.expectedDelivery),
       esc(e.referralSource || ''),
-      esc(e.status),
-      esc(e.budget || ''),
+      esc(e.firstTouchSource || ''),
+      esc(e.lastTouchSource || ''),
+      esc(e.utmCampaign || ''),
+      esc(normalizePipelineStage(e.status)),
+      esc(e.confirmedAmount ?? ''),
+      esc(e.followUpDate || ''),
       esc(e.files.length),
       esc(e.adminNotes || ''),
     ]);
@@ -868,108 +1138,29 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const getStatusBadgeClass = (status: EnquiryStatus) => {
-    switch (status) {
-      case 'New':
+    switch (normalizePipelineStage(status)) {
+      case 'New enquiry':
         return 'bg-blue-50 text-blue-700 border-blue-200';
       case 'Contacted':
         return 'bg-indigo-50 text-indigo-700 border-indigo-200';
-      case 'Under Review':
+      case 'Follow-up required':
+        return 'bg-amber-50 text-amber-800 border-amber-200';
+      case 'Quotation sent':
         return 'bg-purple-50 text-purple-700 border-purple-200';
-      case 'Quotation Sent':
-        return 'bg-amber-50 text-amber-700 border-amber-200';
-      case 'In Progress':
-        return 'bg-teal-50 text-teal-700 border-teal-200';
+      case 'Negotiation':
+        return 'bg-orange-50 text-orange-700 border-orange-200';
+      case 'Confirmed':
+        return 'bg-teal-50 text-teal-800 border-teal-200';
+      case 'Work in progress':
+        return 'bg-cyan-50 text-cyan-800 border-cyan-200';
       case 'Completed':
         return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-      case 'Cancelled':
+      case 'Lost / Not interested':
         return 'bg-rose-50 text-rose-700 border-rose-200';
       default:
         return 'bg-gray-50 text-gray-700 border-gray-200';
     }
   };
-
-  // --- ANALYTICS COMPUTATIONS ---
-  const analyticsData = useMemo(() => {
-    const total = enquiries.length;
-    if (total === 0) {
-      return {
-        total: 0,
-        statusCounts: {} as Record<EnquiryStatus, number>,
-        topServices: [] as { name: string; count: number; pct: number }[],
-        categoryCounts: {} as Record<string, number>,
-        customerTypeCounts: {} as Record<string, number>,
-        styleCounts: {} as Record<string, number>,
-        completionRate: 0,
-        activePipeline: 0,
-        totalFilesUploaded: 0,
-      };
-    }
-
-    const statusCounts: Record<EnquiryStatus, number> = {
-      'New': 0,
-      'Contacted': 0,
-      'Under Review': 0,
-      'Quotation Sent': 0,
-      'In Progress': 0,
-      'Completed': 0,
-      'Cancelled': 0,
-    };
-
-    const categoryCounts: Record<string, number> = {};
-    const customerTypeCounts: Record<string, number> = {};
-    const serviceCounts: Record<string, number> = {};
-    const styleCounts: Record<string, number> = {};
-    let totalFiles = 0;
-
-    enquiries.forEach((e) => {
-      // Status
-      if (statusCounts[e.status] !== undefined) {
-        statusCounts[e.status]++;
-      }
-      // Category
-      categoryCounts[e.selectedCategory] = (categoryCounts[e.selectedCategory] || 0) + 1;
-      // Customer Type
-      customerTypeCounts[e.customer.customerType] =
-        (customerTypeCounts[e.customer.customerType] || 0) + 1;
-      // Style
-      styleCounts[e.formattingStyle] = (styleCounts[e.formattingStyle] || 0) + 1;
-      // Services
-      e.selectedServices.forEach((s) => {
-        serviceCounts[s] = (serviceCounts[s] || 0) + 1;
-      });
-      // Files
-      totalFiles += e.files.length;
-    });
-
-    // Top services sorted descending
-    const topServices = Object.entries(serviceCounts)
-      .map(([name, count]) => ({
-        name,
-        count,
-        pct: Math.round((count / total) * 100),
-      }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 6);
-
-    const completionRate = Math.round((statusCounts['Completed'] / total) * 100);
-    const activePipeline =
-      statusCounts['New'] +
-      statusCounts['Under Review'] +
-      statusCounts['Quotation Sent'] +
-      statusCounts['In Progress'];
-
-    return {
-      total,
-      statusCounts,
-      topServices,
-      categoryCounts,
-      customerTypeCounts,
-      styleCounts,
-      completionRate,
-      activePipeline,
-      totalFilesUploaded: totalFiles,
-    };
-  }, [enquiries]);
 
   // --- DYNAMIC SERVICES & FORM DROPDOWNS HANDLERS ---
   const resetServiceForm = () => {
@@ -1448,7 +1639,7 @@ export const AdminDashboard: React.FC = () => {
               </h1>
               <span className="text-xs text-[#5C6E82]">
                 {signedInAdminEmail ? `${signedInAdminEmail} • ` : ''}
-                {visitorStats.totalPageViews} Visits • {enquiries.length} Enquiries Recorded
+                {biSnapshot.kpis.totalSessions} Sessions • {visitorStats.totalPageViews} Legacy Hits • {enquiries.length} Enquiries
               </span>
             </div>
           </div>
@@ -1509,98 +1700,182 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
         )}
-        
-        {/* Navigation Tabs: Enquiries vs Analytics vs Feedback */}
-        <div className="flex flex-wrap items-center gap-3 border-b border-gray-200 pb-3">
-          <button
-            onClick={() => setActiveTab('enquiries')}
-            className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 ${
-              activeTab === 'enquiries'
-                ? 'bg-[#17283C] text-white shadow-md'
-                : 'bg-white text-[#5C6E82] hover:bg-gray-100'
-            }`}
-          >
-            <FileText className="w-4 h-4" />
-            <span>Project Enquiries ({enquiries.length})</span>
-          </button>
 
-          <button
-            onClick={() => setActiveTab('analytics')}
-            className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 ${
-              activeTab === 'analytics'
-                ? 'bg-[#17283C] text-white shadow-md'
-                : 'bg-white text-[#5C6E82] hover:bg-gray-100'
-            }`}
-          >
-            <BarChart3 className="w-4 h-4 text-[#20B6A3]" />
-            <span>Business Analytics &amp; Website Visits ({visitorStats.totalPageViews})</span>
-          </button>
+        {/* 12 Primary BI Navigation Modules + 3 Operations Utilities */}
+        <div className="bg-white rounded-3xl p-3 sm:p-4 border border-gray-200/80 shadow-xs space-y-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'overview', label: '1. Overview' },
+                { id: 'live', label: '2. Live Visitors' },
+                { id: 'traffic', label: '3. Traffic Analytics' },
+                { id: 'clicks', label: '4. Click Analytics' },
+                { id: 'services', label: '5. Service Analytics' },
+                { id: 'behaviour', label: '6. Visitors & Behaviour' },
+                { id: 'enquiries', label: `7. Enquiries & Leads (${enquiries.length})` },
+                { id: 'campaigns', label: '8. Campaign Manager' },
+                { id: 'insights', label: '9. Growth Insights' },
+                { id: 'revenue', label: '10. Revenue & Reports' },
+                { id: 'export', label: '11. Export & Reports' },
+                { id: 'settings', label: '12. Analytics Settings' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  activeTab === item.id
+                    ? 'bg-[#17283C] text-white shadow-sm'
+                    : 'bg-[#F7F5F0]/80 text-[#5C6E82] hover:bg-gray-200 hover:text-[#17283C]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
 
-          <button
-            onClick={() => setActiveTab('feedback')}
-            className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 ${
-              activeTab === 'feedback'
-                ? 'bg-[#17283C] text-white shadow-md'
-                : 'bg-white text-[#5C6E82] hover:bg-gray-100'
-            }`}
-          >
-            <Star className="w-4 h-4 text-[#F2A65A]" />
-            <span>Testimonial Moderation ({feedbackList.length})</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('messages')}
-            className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 ${
-              activeTab === 'messages'
-                ? 'bg-[#17283C] text-white shadow-md'
-                : 'bg-white text-[#5C6E82] hover:bg-gray-100'
-            }`}
-          >
-            <Mail className="w-4 h-4 text-[#20B6A3]" />
-            <span>Contact Messages ({contactMessages.length})</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('config')}
-            className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 ${
-              activeTab === 'config'
-                ? 'bg-[#17283C] text-white shadow-md'
-                : 'bg-white text-[#5C6E82] hover:bg-gray-100'
-            }`}
-          >
-            <SlidersHorizontal className="w-4 h-4 text-[#20B6A3]" />
-            <span>⚙️ Dynamic Services &amp; Form Dropdowns ({dynamicServices.length} Services)</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100 text-xs">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5C6E82] mr-1">
+              Website CMS &amp; Inbox:
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveTab('feedback')}
+              className={`px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'feedback'
+                  ? 'bg-[#20B6A3] text-white'
+                  : 'bg-gray-100 text-[#17283C] hover:bg-gray-200'
+              }`}
+            >
+              <Star className="w-3.5 h-3.5" />
+              <span>Testimonials ({feedbackList.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('messages')}
+              className={`px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'messages'
+                  ? 'bg-[#20B6A3] text-white'
+                  : 'bg-gray-100 text-[#17283C] hover:bg-gray-200'
+              }`}
+            >
+              <Mail className="w-3.5 h-3.5" />
+              <span>Contact Inbox ({contactMessages.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('config')}
+              className={`px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer ${
+                activeTab === 'config'
+                  ? 'bg-[#20B6A3] text-white'
+                  : 'bg-gray-100 text-[#17283C] hover:bg-gray-200'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Services &amp; Notification Settings ({dynamicServices.length})</span>
+            </button>
+          </div>
         </div>
 
+        {/* Shared Date Filter Toolbar for all Analytics Views */}
+        {['overview', 'live', 'traffic', 'clicks', 'services', 'behaviour', 'campaigns', 'insights', 'revenue', 'export'].includes(activeTab) && (
+          <DateRangeToolbar
+            preset={datePreset}
+            onPresetChange={setDatePreset}
+            customRange={customRange}
+            onCustomRangeChange={setCustomRange}
+            includeTestTraffic={includeTestTraffic}
+            onToggleTestTraffic={setIncludeTestTraffic}
+          />
+        )}
+
+        {isLoadingData && ['overview', 'live', 'traffic', 'clicks', 'services', 'behaviour', 'campaigns', 'insights', 'revenue', 'export', 'settings'].includes(activeTab) && (
+          <AnalyticsLoadingSkeleton />
+        )}
+
+        {!isLoadingData && activeTab === 'overview' && (
+          <AdminOverviewSection snapshot={biSnapshot} goals={biGoals} />
+        )}
+        {!isLoadingData && activeTab === 'live' && (
+          <AdminLiveVisitorsSection snapshot={biSnapshot} />
+        )}
+        {!isLoadingData && activeTab === 'traffic' && (
+          <AdminTrafficSection snapshot={biSnapshot} />
+        )}
+        {!isLoadingData && activeTab === 'clicks' && (
+          <AdminClickEventsSection snapshot={biSnapshot} />
+        )}
+        {!isLoadingData && activeTab === 'services' && (
+          <AdminServiceAnalyticsSection snapshot={biSnapshot} />
+        )}
+        {!isLoadingData && activeTab === 'behaviour' && (
+          <AdminBehaviourSection snapshot={biSnapshot} />
+        )}
+        {!isLoadingData && activeTab === 'campaigns' && (
+          <AdminCampaignManagerSection
+            snapshot={biSnapshot}
+            campaigns={biCampaigns}
+            onCreateCampaign={handleCreateCampaign}
+            onDeleteCampaign={handleDeleteCampaign}
+          />
+        )}
+        {!isLoadingData && activeTab === 'insights' && (
+          <AdminGrowthInsightsSection
+            insights={biInsights}
+            insufficientData={biInsufficientData}
+            onRefreshInsights={handleRefreshInsights}
+            onUpdateStatus={handleUpdateInsightStatus}
+          />
+        )}
+        {!isLoadingData && activeTab === 'revenue' && (
+          <AdminRevenueSection snapshot={biSnapshot} />
+        )}
+        {!isLoadingData && activeTab === 'export' && (
+          <AdminExportReportsSection snapshot={biSnapshot} onExportEnquiriesCsv={exportEnquiriesToCSV} />
+        )}
+        {!isLoadingData && activeTab === 'settings' && (
+          <AdminAnalyticsSettingsSection
+            settings={analyticsSettings}
+            errorLogs={biErrorLogs}
+            goals={biGoals}
+            onSaveSettings={handleSaveAnalyticsSettings}
+            onCreateGoal={handleCreateGoal}
+            onPurgeData={handlePurgeAnalyticsData}
+            onSendTestEventSuite={handleSendTestEventSuite}
+          />
+        )}
+
         {/* ======================================================== */}
-        {/* TAB 1: ENQUIRIES TABLE & DROPDOWN FILTERS                */}
+        {/* SECTION 7: ENQUIRIES & LEADS PIPELINE CRM                */}
         {/* ======================================================== */}
         {activeTab === 'enquiries' && (
           <div className="space-y-6">
 
-            {/* 6 Required Status KPI Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            {/* CRM & Conversion KPI Cards (Module 7) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
               {[
                 { label: 'Total Enquiries', value: enquiryKPIs.total, filter: 'All', accent: 'text-[#17283C] bg-white border-gray-200' },
-                { label: 'New Enquiries', value: enquiryKPIs.newCount, filter: 'New', accent: 'text-blue-700 bg-blue-50/70 border-blue-200' },
-                { label: 'Contacted Enquiries', value: enquiryKPIs.contactedCount, filter: 'Contacted', accent: 'text-indigo-700 bg-indigo-50/70 border-indigo-200' },
-                { label: 'In Progress', value: enquiryKPIs.inProgressCount, filter: 'In Progress', accent: 'text-teal-700 bg-teal-50/70 border-teal-200' },
-                { label: 'Completed', value: enquiryKPIs.completedCount, filter: 'Completed', accent: 'text-emerald-700 bg-emerald-50/70 border-emerald-200' },
-                { label: 'Cancelled', value: enquiryKPIs.cancelledCount, filter: 'Cancelled', accent: 'text-rose-700 bg-rose-50/70 border-rose-200' },
+                { label: 'New Enquiries', value: enquiryKPIs.newCount, filter: 'New enquiry', accent: 'text-blue-700 bg-blue-50/70 border-blue-200' },
+                { label: 'Pending Leads', value: enquiryKPIs.pendingCount, filter: 'All', accent: 'text-indigo-700 bg-indigo-50/70 border-indigo-200' },
+                { label: 'Follow-ups Due', value: enquiryKPIs.followUpsDue, filter: 'Follow-up required', accent: 'text-amber-700 bg-amber-50/70 border-amber-200' },
+                { label: 'Confirmed', value: enquiryKPIs.confirmedCount, filter: 'Confirmed', accent: 'text-teal-700 bg-teal-50/70 border-teal-200' },
+                { label: 'Lost Leads', value: enquiryKPIs.lostCount, filter: 'Lost / Not interested', accent: 'text-rose-700 bg-rose-50/70 border-rose-200' },
+                { label: 'Conversion %', value: `${enquiryKPIs.conversionPct}%`, filter: 'All', accent: 'text-emerald-700 bg-emerald-50/70 border-emerald-200' },
+                { label: 'Revenue (₹)', value: `₹${enquiryKPIs.confirmedRevenue.toLocaleString('en-IN')}`, filter: 'Confirmed', accent: 'text-[#17283C] bg-[#F7F5F0] border-gray-200' },
               ].map((card) => (
                 <button
                   key={card.label}
                   type="button"
                   onClick={() => setStatusFilter(card.filter)}
-                  className={`rounded-2xl p-4 border text-left transition-all hover:shadow-md ${card.accent} ${
-                    statusFilter === card.filter ? 'ring-2 ring-[#20B6A3]' : ''
+                  className={`rounded-2xl p-3.5 border text-left transition-all hover:shadow-md ${card.accent} ${
+                    statusFilter === card.filter && card.filter !== 'All' ? 'ring-2 ring-[#20B6A3]' : ''
                   }`}
                 >
-                  <span className="text-[11px] font-semibold uppercase tracking-wide block opacity-80">
+                  <span className="text-[10px] font-semibold uppercase tracking-wide block opacity-80">
                     {card.label}
                   </span>
-                  <span className="text-2xl font-extrabold font-['Poppins',sans-serif] mt-1 block">
+                  <span className="text-xl font-extrabold font-['Poppins',sans-serif] mt-1 block">
                     {card.value}
                   </span>
                 </button>
@@ -1639,14 +1914,12 @@ export const AdminDashboard: React.FC = () => {
                     aria-label="Filter by Status"
                     className="px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold bg-white text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3] shadow-xs cursor-pointer"
                   >
-                    <option value="All">All Statuses</option>
-                    <option value="New">New</option>
-                    <option value="Contacted">Contacted</option>
-                    <option value="Under Review">Under Review</option>
-                    <option value="Quotation Sent">Quotation Sent</option>
-                    <option value="In Progress">In Progress</option>
-                    <option value="Completed">Completed</option>
-                    <option value="Cancelled">Cancelled</option>
+                    <option value="All">All Lead Stages</option>
+                    {PIPELINE_STAGES.map((stage) => (
+                      <option key={stage} value={stage}>
+                        {stage}
+                      </option>
+                    ))}
                   </select>
 
                   <select
@@ -1807,20 +2080,30 @@ export const AdminDashboard: React.FC = () => {
                             )}
                           </td>
 
-                          {/* Referral & Deadline */}
+                          {/* Source & Confirmed Order Value / Follow-up */}
                           <td className="py-3.5 px-5 whitespace-nowrap">
                             <span className="font-semibold text-[#17283C] block">
-                              {enq.referralSource || 'Direct'}
+                              {enq.lastTouchSource || enq.firstTouchSource || enq.referralSource || 'Direct'}
                             </span>
-                            <span className="text-[10px] text-gray-500">
-                              Due: {enq.expectedDelivery}
-                            </span>
+                            {enq.confirmedAmount !== undefined && enq.confirmedAmount > 0 ? (
+                              <span className="text-[10px] font-bold text-emerald-700 block">
+                                Order: ₹{enq.confirmedAmount.toLocaleString('en-IN')}
+                              </span>
+                            ) : enq.followUpDate ? (
+                              <span className="text-[10px] text-amber-700 block">
+                                Follow-up: {enq.followUpDate}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-gray-400 block">
+                                {enq.utmCampaign ? `Camp: ${enq.utmCampaign}` : 'No follow-up date'}
+                              </span>
+                            )}
                           </td>
 
-                          {/* Interactive Status Dropdown in Table */}
+                          {/* Interactive 9-Stage Lead Pipeline Dropdown */}
                           <td className="py-3.5 px-5 whitespace-nowrap">
                             <select
-                              value={enq.status}
+                              value={normalizePipelineStage(enq.status)}
                               onChange={(e) =>
                                 handleStatusChange(enq.id, e.target.value as EnquiryStatus)
                               }
@@ -1828,13 +2111,11 @@ export const AdminDashboard: React.FC = () => {
                                 enq.status
                               )} focus:outline-none cursor-pointer`}
                             >
-                              <option value="New">New</option>
-                              <option value="Contacted">Contacted</option>
-                              <option value="Under Review">Under Review</option>
-                              <option value="Quotation Sent">Quotation Sent</option>
-                              <option value="In Progress">In Progress</option>
-                              <option value="Completed">Completed</option>
-                              <option value="Cancelled">Cancelled</option>
+                              {PIPELINE_STAGES.map((stage) => (
+                                <option key={stage} value={stage}>
+                                  {stage}
+                                </option>
+                              ))}
                             </select>
                           </td>
 
@@ -1868,330 +2149,6 @@ export const AdminDashboard: React.FC = () => {
                 </table>
               </div>
             </div>
-          </div>
-        )}
-
-        
-
-        {/* ======================================================== */}
-        {/* TAB 2: BUSINESS ANALYTICS & WEBSITE VISITS TRACKING       */}
-        {/* ======================================================== */}
-        {activeTab === 'analytics' && (
-          <div className="space-y-8">
-            
-            {/* 1. WEBSITE VISITS & TRAFFIC OVERVIEW (NEW) */}
-            <div className="bg-gradient-to-br from-[#17283C] via-[#1E3652] to-[#17283C] text-white rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#20B6A3] text-white flex items-center justify-center shadow">
-                    <Globe className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-bold font-['Poppins',sans-serif] flex items-center gap-2">
-                      <span>Website Traffic &amp; Live Visits</span>
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                    </h2>
-                    <p className="text-xs text-gray-300">
-                      Real-time client impressions, pageviews &amp; device sessions
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="text-xs text-gray-300 bg-white/10 px-3 py-1.5 rounded-full flex items-center gap-2">
-                    <Activity className="w-3.5 h-3.5 text-[#20B6A3]" />
-                    <span>Tracking active across all pages</span>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={clearingAnalytics}
-                    onClick={handleClearAnalyticsLogs}
-                    className="text-xs font-semibold text-rose-200 hover:text-white bg-rose-500/20 hover:bg-rose-500/40 border border-rose-400/30 px-3 py-1.5 rounded-full flex items-center gap-1.5 transition-colors disabled:opacity-50"
-                    title="Delete recorded website traffic page views"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>{clearingAnalytics ? 'Clearing...' : 'Clear Traffic Logs'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Website Visits KPI Cards */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
-                  <span className="text-[11px] text-gray-300 uppercase tracking-wider block">Total Page Views</span>
-                  <span className="text-2xl sm:text-3xl font-extrabold text-white font-['Poppins',sans-serif] block mt-1">
-                    {visitorStats.totalPageViews}
-                  </span>
-                  <span className="text-[10px] text-[#20B6A3] font-semibold mt-1 block">
-                    ↑ High Organic &amp; Direct Engagement
-                  </span>
-                </div>
-
-                <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
-                  <span className="text-[11px] text-gray-300 uppercase tracking-wider block">Unique Visitors</span>
-                  <span className="text-2xl sm:text-3xl font-extrabold text-[#20B6A3] font-['Poppins',sans-serif] block mt-1">
-                    {visitorStats.uniqueVisitors}
-                  </span>
-                  <span className="text-[10px] text-gray-300 mt-1 block">Students, Scholars &amp; Corporates</span>
-                </div>
-
-                <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
-                  <span className="text-[11px] text-gray-300 uppercase tracking-wider block">Visits Today</span>
-                  <span className="text-2xl sm:text-3xl font-extrabold text-[#F2A65A] font-['Poppins',sans-serif] block mt-1">
-                    {visitorStats.viewsToday}
-                  </span>
-                  <span className="text-[10px] text-gray-300 mt-1 block">Live rolling 24h count</span>
-                </div>
-
-                <div className="bg-white/10 backdrop-blur-md rounded-2xl p-4 border border-white/10">
-                  <span className="text-[11px] text-gray-300 uppercase tracking-wider block">Primary Device</span>
-                  <span className="text-2xl sm:text-3xl font-extrabold text-white font-['Poppins',sans-serif] block mt-1">
-                    Mobile 55%
-                  </span>
-                  <span className="text-[10px] text-emerald-400 mt-1 block">Desktop 39% • Tablet 6%</span>
-                </div>
-              </div>
-
-              {/* Popular Pages & Live Traffic Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
-                
-                {/* Popular Pages */}
-                <div className="bg-white/5 rounded-2xl p-5 border border-white/10 space-y-3">
-                  <div className="flex items-center justify-between text-xs font-bold text-gray-200 border-b border-white/10 pb-2">
-                    <span className="flex items-center gap-1.5">
-                      <MousePointerClick className="w-3.5 h-3.5 text-[#20B6A3]" />
-                      <span>Most Visited Pages</span>
-                    </span>
-                    <span className="text-[10px] text-gray-400">Views Share</span>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    {visitorStats.popularPages.slice(0, 5).map((page) => (
-                      <div key={page.path} className="space-y-1">
-                        <div className="flex justify-between text-xs text-gray-300">
-                          <span className="font-semibold text-white truncate max-w-[220px]">{page.label}</span>
-                          <span className="text-[11px] text-[#20B6A3] font-bold">{page.count} ({page.pct}%)</span>
-                        </div>
-                        <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden">
-                          <div
-                            className="bg-[#20B6A3] h-full rounded-full transition-all duration-500"
-                            style={{ width: `${Math.max(12, page.pct)}%` }}
-                          ></div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Live Recent Visitor Sessions */}
-                <div className="bg-white/5 rounded-2xl p-5 border border-white/10 space-y-3">
-                  <div className="flex items-center justify-between text-xs font-bold text-gray-200 border-b border-white/10 pb-2">
-                    <span className="flex items-center gap-1.5">
-                      <Activity className="w-3.5 h-3.5 text-[#F2A65A]" />
-                      <span>Live Visitor Stream</span>
-                    </span>
-                    <span className="text-[10px] text-gray-400">Recent Route Hits</span>
-                  </div>
-
-                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                    {visitorStats.recentVisits.slice(0, 6).map((visit) => (
-                      <div
-                        key={visit.id}
-                        className="bg-white/10 rounded-xl p-2.5 flex items-center justify-between text-xs text-gray-300"
-                      >
-                        <div className="flex items-center gap-2 truncate">
-                          {visit.device === 'Mobile' ? (
-                            <Smartphone className="w-3.5 h-3.5 text-[#20B6A3] shrink-0" />
-                          ) : visit.device === 'Tablet' ? (
-                            <Tablet className="w-3.5 h-3.5 text-[#F2A65A] shrink-0" />
-                          ) : (
-                            <Monitor className="w-3.5 h-3.5 text-blue-300 shrink-0" />
-                          )}
-                          <span className="font-medium text-white truncate">{visit.pageTitle}</span>
-                        </div>
-                        <div className="text-[10px] text-gray-400 flex items-center gap-2 shrink-0">
-                          <span>{visit.referrer}</span>
-                          <span>•</span>
-                          <span>{new Date(visit.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-              </div>
-            </div>
-
-            {/* 2. ENQUIRY & CONVERSION METRICS */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 space-y-1">
-                <span className="text-xs font-medium text-[#5C6E82] block">Total Enquiries</span>
-                <span className="text-2xl sm:text-3xl font-extrabold text-[#17283C] font-['Poppins',sans-serif]">
-                  {analyticsData.total}
-                </span>
-                <span className="text-[10px] text-emerald-600 font-semibold block">
-                  ↑ 100% Captured in DB
-                </span>
-              </div>
-
-              <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 space-y-1">
-                <span className="text-xs font-medium text-[#5C6E82] block">Active Pipeline</span>
-                <span className="text-2xl sm:text-3xl font-extrabold text-[#20B6A3] font-['Poppins',sans-serif]">
-                  {analyticsData.activePipeline}
-                </span>
-                <span className="text-[10px] text-[#5C6E82] block">
-                  In Progress &amp; Quotes Sent
-                </span>
-              </div>
-
-              <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 space-y-1">
-                <span className="text-xs font-medium text-[#5C6E82] block">Completed Orders</span>
-                <span className="text-2xl sm:text-3xl font-extrabold text-emerald-600 font-['Poppins',sans-serif]">
-                  {analyticsData.statusCounts['Completed'] || 0}
-                </span>
-                <span className="text-[10px] text-emerald-600 font-semibold block">
-                  {analyticsData.completionRate}% Completion Rate
-                </span>
-              </div>
-
-              <div className="bg-white rounded-2xl p-5 shadow-sm border border-gray-100 space-y-1">
-                <span className="text-xs font-medium text-[#5C6E82] block">Files Under Custody</span>
-                <span className="text-2xl sm:text-3xl font-extrabold text-[#F2A65A] font-['Poppins',sans-serif]">
-                  {analyticsData.totalFilesUploaded}
-                </span>
-                <span className="text-[10px] text-[#5C6E82] block">
-                  Encrypted Documents &amp; Templates
-                </span>
-              </div>
-            </div>
-
-            {/* Pipeline Status Breakdown Cards */}
-            <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-bold font-['Poppins',sans-serif] text-[#17283C]">
-                    Enquiry Pipeline Funnel
-                  </h3>
-                  <p className="text-xs text-[#5C6E82]">Real-time status tracking of all customer submissions</p>
-                </div>
-                <span className="text-xs bg-[#F7F5F0] px-3 py-1 rounded-full font-semibold text-[#17283C]">
-                  Live Synchronized
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3 pt-2">
-                {(
-                  [
-                    { label: 'New', count: analyticsData.statusCounts['New'] || 0, color: 'border-blue-400 bg-blue-50/50 text-blue-700' },
-                    { label: 'Under Review', count: analyticsData.statusCounts['Under Review'] || 0, color: 'border-purple-400 bg-purple-50/50 text-purple-700' },
-                    { label: 'Quotation Sent', count: analyticsData.statusCounts['Quotation Sent'] || 0, color: 'border-amber-400 bg-amber-50/50 text-amber-700' },
-                    { label: 'In Progress', count: analyticsData.statusCounts['In Progress'] || 0, color: 'border-teal-400 bg-teal-50/50 text-teal-700' },
-                    { label: 'Completed', count: analyticsData.statusCounts['Completed'] || 0, color: 'border-emerald-400 bg-emerald-50/50 text-emerald-700' },
-                    { label: 'Cancelled', count: analyticsData.statusCounts['Cancelled'] || 0, color: 'border-rose-400 bg-rose-50/50 text-rose-700' },
-                  ] as const
-                ).map((item) => (
-                  <div key={item.label} className={`p-3.5 rounded-2xl border-2 ${item.color} text-center`}>
-                    <span className="text-xs font-semibold block">{item.label}</span>
-                    <span className="text-xl font-bold font-['Poppins',sans-serif] block mt-1">{item.count}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Two-column Analytics: Top Services & Customer Demographics */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              
-              {/* Top Requested Services */}
-              <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 space-y-4">
-                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <TrendingUp className="w-4 h-4 text-[#20B6A3]" />
-                    <h3 className="text-sm font-bold font-['Poppins',sans-serif] text-[#17283C]">
-                      Top Requested Services
-                    </h3>
-                  </div>
-                  <span className="text-xs text-[#5C6E82]">By Order Volume</span>
-                </div>
-
-                <div className="space-y-3">
-                  {analyticsData.topServices.length === 0 ? (
-                    <p className="text-xs text-gray-400 italic">No service data yet.</p>
-                  ) : (
-                    analyticsData.topServices.map((s, idx) => (
-                      <div key={s.name} className="space-y-1">
-                        <div className="flex justify-between text-xs font-semibold text-[#17283C]">
-                          <span className="truncate max-w-[260px]">{idx + 1}. {s.name}</span>
-                          <span>{s.count} enquiries ({s.pct}%)</span>
-                        </div>
-                        <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
-                          <div
-                            className="bg-[#20B6A3] h-full rounded-full transition-all duration-500"
-                            style={{ width: `${Math.max(10, Math.min(100, s.pct))}%` }}
-                          ></div>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              {/* Customer Types Distribution */}
-              <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 space-y-4">
-                <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Users className="w-4 h-4 text-[#F2A65A]" />
-                    <h3 className="text-sm font-bold font-['Poppins',sans-serif] text-[#17283C]">
-                      Customer Demographics
-                    </h3>
-                  </div>
-                  <span className="text-xs text-[#5C6E82]">By Customer Type</span>
-                </div>
-
-                <div className="space-y-3">
-                  {Object.entries(analyticsData.customerTypeCounts).map(([type, count]) => {
-                    const pct = Math.round((count / (analyticsData.total || 1)) * 100);
-                    return (
-                      <div key={type} className="space-y-1">
-                        <div className="flex justify-between text-xs font-semibold text-[#17283C]">
-                          <span>{type}</span>
-                          <span>{count} clients ({pct}%)</span>
-                        </div>
-                        <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
-                          <div
-                            className="bg-[#17283C] h-full rounded-full transition-all duration-500"
-                            style={{ width: `${Math.max(10, Math.min(100, pct))}%` }}
-                          ></div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-            </div>
-
-            {/* Formatting Standards Breakdown */}
-            <div className="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 space-y-4">
-              <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-                <div className="flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-[#20B6A3]" />
-                  <h3 className="text-sm font-bold font-['Poppins',sans-serif] text-[#17283C]">
-                    Requested Formatting Standards Distribution
-                  </h3>
-                </div>
-                <span className="text-xs text-[#5C6E82]">IEEE, Springer, Elsevier, etc.</span>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
-                {Object.entries(analyticsData.styleCounts).map(([style, count]) => (
-                  <div key={style} className="bg-[#F7F5F0] rounded-xl p-3 text-center border border-gray-200/70">
-                    <span className="text-[11px] font-semibold text-[#5C6E82] block truncate">{style}</span>
-                    <span className="text-lg font-bold text-[#17283C] font-['Poppins',sans-serif] block mt-0.5">{count}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
           </div>
         )}
 
@@ -3425,12 +3382,12 @@ export const AdminDashboard: React.FC = () => {
               </span>
             </div>
 
-            {/* Editable Status & Internal Notes Box */}
+            {/* Editable Lead Pipeline Stage, Follow-up Date, Confirmed Order Value & Notes */}
             <div className="bg-amber-50/60 rounded-2xl p-4 border border-amber-200/80 space-y-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="font-bold text-[#17283C] text-xs uppercase tracking-wider flex items-center gap-1.5">
                   <SlidersHorizontal className="w-3.5 h-3.5 text-[#F2A65A]" />
-                  <span>Update Status &amp; Admin Notes</span>
+                  <span>Lead Pipeline, Revenue &amp; Follow-Up</span>
                 </span>
                 {modalSaveSuccess && (
                   <span className="text-emerald-700 font-semibold text-xs flex items-center gap-1 animate-pulse">
@@ -3440,33 +3397,58 @@ export const AdminDashboard: React.FC = () => {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-[#17283C] mb-1">
-                    Update Enquiry Status:
+                    Pipeline Stage:
                   </label>
                   <select
-                    value={modalStatus}
+                    value={normalizePipelineStage(modalStatus)}
                     onChange={(e) => setModalStatus(e.target.value as EnquiryStatus)}
                     className="w-full px-3 py-2 rounded-xl border border-gray-300 font-semibold text-xs bg-white text-[#17283C] focus:ring-2 focus:ring-[#20B6A3]"
                   >
-                    <option value="New">New</option>
-                    <option value="Contacted">Contacted</option>
-                    <option value="Under Review">Under Review</option>
-                    <option value="Quotation Sent">Quotation Sent</option>
-                    <option value="In Progress">In Progress</option>
-                    <option value="Completed">Completed</option>
-                    <option value="Cancelled">Cancelled</option>
+                    {PIPELINE_STAGES.map((stage) => (
+                      <option key={stage} value={stage}>
+                        {stage}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-semibold text-[#17283C] mb-1">
-                    Internal Operational Notes:
+                    Confirmed Order Value (₹):
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    placeholder="e.g. 2500"
+                    value={modalConfirmedAmount}
+                    onChange={(e) => setModalConfirmedAmount(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:ring-2 focus:ring-[#20B6A3]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#17283C] mb-1">
+                    Next Follow-Up Date:
+                  </label>
+                  <input
+                    type="date"
+                    value={modalFollowUpDate}
+                    onChange={(e) => setModalFollowUpDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:ring-2 focus:ring-[#20B6A3]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#17283C] mb-1">
+                    Follow-Up &amp; Internal Notes:
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. Quotation sent ₹3,500; Assigned to Editor"
+                    placeholder="e.g. Quotation sent ₹2,500; Waiting for draft"
                     value={modalAdminNotes}
                     onChange={(e) => setModalAdminNotes(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-gray-300 text-xs bg-white focus:ring-2 focus:ring-[#20B6A3]"
@@ -3478,12 +3460,57 @@ export const AdminDashboard: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleSaveModalUpdates}
-                  className="inline-flex items-center gap-1.5 bg-[#17283C] hover:bg-[#20B6A3] text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-sm"
+                  className="inline-flex items-center gap-1.5 bg-[#17283C] hover:bg-[#20B6A3] text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  <span>Save Status &amp; Notes</span>
+                  <span>Save Lead Updates</span>
                 </button>
               </div>
+            </div>
+
+            {/* Source & Campaign Attribution Box */}
+            <div className="bg-white rounded-2xl p-4 border border-gray-200/80 space-y-2 text-xs">
+              <h3 className="font-bold text-[#17283C] text-xs uppercase tracking-wider">
+                Campaign &amp; Attribution Tracking
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[#263445]">
+                <div>
+                  <span className="text-[10px] text-[#5C6E82] block">First-Touch Source</span>
+                  <strong>{selectedEnquiry.firstTouchSource || 'Not captured'}</strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-[#5C6E82] block">Last-Touch Source</span>
+                  <strong>{selectedEnquiry.lastTouchSource || 'Not captured'}</strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-[#5C6E82] block">UTM Campaign</span>
+                  <strong>{selectedEnquiry.utmCampaign || 'None'}</strong>
+                </div>
+                <div>
+                  <span className="text-[10px] text-[#5C6E82] block">Self-Reported Source</span>
+                  <strong>{selectedEnquiry.referralSource || 'None'}</strong>
+                </div>
+              </div>
+              {modalLeadHistory.length > 0 && (
+                <div className="pt-2 border-t border-gray-100 space-y-1">
+                  <span className="text-[10px] font-bold uppercase text-[#5C6E82] block">
+                    Lead Activity History
+                  </span>
+                  <div className="max-h-24 overflow-y-auto space-y-1">
+                    {modalLeadHistory.map((act) => (
+                      <div key={act.id} className="text-[11px] text-[#5C6E82] flex justify-between gap-2">
+                        <span>
+                          {act.oldStatus ? `${act.oldStatus} → ` : ''}
+                          <strong className="text-[#17283C]">{act.newStatus || act.actionType}</strong>
+                          {act.confirmedAmount ? ` • ₹${act.confirmedAmount}` : ''}
+                          {act.note ? ` — "${act.note}"` : ''}
+                        </span>
+                        <span className="shrink-0">{new Date(act.createdAt).toLocaleDateString('en-IN')}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Customer Details Block */}

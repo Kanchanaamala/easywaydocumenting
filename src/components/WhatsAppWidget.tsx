@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { MessageCircle, X } from 'lucide-react';
 import { EWD_WHATSAPP_NUMBER } from '../lib/whatsapp';
+import { trackEvent } from '../lib/analytics';
 
 export const WhatsAppWidget: React.FC = () => {
   const [showTooltip, setShowTooltip] = useState(true);
@@ -47,6 +48,7 @@ export const WhatsAppWidget: React.FC = () => {
         href={whatsappUrl}
         target="_blank"
         rel="noopener noreferrer"
+        onClick={() => void trackEvent('whatsapp_click', { buttonId: 'floating_whatsapp_widget' })}
         aria-label="Chat with Easy Way Documenting on WhatsApp"
         className="relative w-14 h-14 rounded-full bg-[#25D366] hover:bg-[#20ba5a] text-white flex items-center justify-center shadow-xl shadow-[#25D366]/40 hover:scale-110 active:scale-95 transition-all duration-200"
       >

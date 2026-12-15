@@ -51,7 +51,22 @@ const CONFIG_KEYS = {
   CUSTOMER_TYPES: 'customer_types',
   REFERRAL_SOURCES: 'referral_sources',
   NOTIFICATION_SETTINGS: 'notification_settings',
+  ANALYTICS_SETTINGS: 'analytics_settings',
 } as const;
+
+export interface AnalyticsSettingsConfig {
+  trackingEnabled: boolean;
+  requireExplicitConsent: boolean;
+  retentionDays: number;
+  excludeTestTrafficByDefault: boolean;
+}
+
+export const getDefaultAnalyticsSettings = (): AnalyticsSettingsConfig => ({
+  trackingEnabled: true,
+  requireExplicitConsent: false,
+  retentionDays: 180,
+  excludeTestTrafficByDefault: true,
+});
 
 export interface NotificationSettings {
   email: string;
@@ -70,6 +85,7 @@ export interface DynamicConfigBundle {
   customerTypes: string[];
   referralSources: string[];
   notificationSettings: NotificationSettings;
+  analyticsSettings: AnalyticsSettingsConfig;
 }
 
 export interface ConfigMutationResult<T> {
@@ -85,6 +101,7 @@ export const getDefaultConfigBundle = (): DynamicConfigBundle => ({
   customerTypes: DEFAULT_CUSTOMER_TYPES,
   referralSources: DEFAULT_REFERRAL_SOURCES,
   notificationSettings: DEFAULT_NOTIFICATION_SETTINGS,
+  analyticsSettings: getDefaultAnalyticsSettings(),
 });
 
 /**
@@ -147,11 +164,31 @@ export const fetchDynamicConfig = async (): Promise<DynamicConfigBundle> => {
               defaults.notificationSettings.whatsappNumber,
           }
         : defaults.notificationSettings,
+      analyticsSettings: map.get(CONFIG_KEYS.ANALYTICS_SETTINGS)
+        ? {
+            trackingEnabled:
+              map.get(CONFIG_KEYS.ANALYTICS_SETTINGS)?.trackingEnabled !== false,
+            requireExplicitConsent: Boolean(
+              map.get(CONFIG_KEYS.ANALYTICS_SETTINGS)?.requireExplicitConsent
+            ),
+            retentionDays:
+              Number(map.get(CONFIG_KEYS.ANALYTICS_SETTINGS)?.retentionDays) || 180,
+            excludeTestTrafficByDefault:
+              map.get(CONFIG_KEYS.ANALYTICS_SETTINGS)?.excludeTestTrafficByDefault !== false,
+          }
+        : defaults.analyticsSettings,
     };
   } catch (err) {
     console.warn('Could not fetch dynamic config, using defaults:', err);
     return defaults;
   }
+};
+
+export const saveAnalyticsSettings = async (
+  settings: AnalyticsSettingsConfig
+): Promise<ConfigMutationResult<AnalyticsSettingsConfig>> => {
+  const { ok, error } = await upsertConfigKey(CONFIG_KEYS.ANALYTICS_SETTINGS, settings);
+  return { success: ok, data: settings, error };
 };
 
 /**

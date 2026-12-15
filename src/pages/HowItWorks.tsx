@@ -6,12 +6,9 @@ import {
   CheckCheck,
   Send,
   ArrowRight,
-  ShieldCheck,
-  FileCheck2,
-  Clock,
-  Sparkles,
-  HelpCircle
+  HelpCircle,
 } from 'lucide-react';
+import { trackEvent } from '../lib/analytics';
 
 export const HowItWorks: React.FC = () => {
   const steps = [
@@ -130,6 +127,7 @@ export const HowItWorks: React.FC = () => {
                     href={s.actionLink}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => void trackEvent('whatsapp_enquiry_click', { buttonId: 'how_it_works_whatsapp' })}
                     className="inline-flex items-center gap-1.5 text-xs font-bold text-[#20B6A3] hover:text-[#17283C] transition-colors"
                   >
                     <span>{s.actionText}</span>
@@ -138,6 +136,11 @@ export const HowItWorks: React.FC = () => {
                 ) : (
                   <Link
                     to={s.actionLink}
+                    onClick={() =>
+                      void trackEvent(s.actionLink === '/submit' ? 'quotation_click' : 'service_click', {
+                        buttonId: `how_it_works_step_${s.number}`,
+                      })
+                    }
                     className="inline-flex items-center gap-1.5 text-xs font-bold text-[#20B6A3] hover:text-[#17283C] transition-colors"
                   >
                     <span>{s.actionText}</span>
