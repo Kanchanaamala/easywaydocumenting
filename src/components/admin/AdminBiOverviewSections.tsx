@@ -21,7 +21,9 @@ import {
 export const AdminOverviewSection: React.FC<{
   snapshot: AnalyticsOverviewSnapshot;
   goals: AnalyticsGoalRecord[];
-}> = ({ snapshot, goals }) => {
+  onViewTotalVisitors?: () => void;
+  onViewTodayVisitors?: () => void;
+}> = ({ snapshot, goals, onViewTotalVisitors, onViewTodayVisitors }) => {
   const { kpis } = snapshot;
 
   const goalMetricValue = (key: string) => {
@@ -43,9 +45,21 @@ export const AdminOverviewSection: React.FC<{
     <div className="space-y-6">
       {/* KPI Grid (18 live metrics connected directly to observed sessions/events/enquiries) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
-        <MetricCard label="Total Unique Visitors" value={kpis.totalUniqueVisitors} accent="navy" />
+        <MetricCard
+          label="Total Unique Visitors"
+          value={kpis.totalUniqueVisitors}
+          accent="navy"
+          onClick={onViewTotalVisitors}
+          interactiveHint={onViewTotalVisitors ? 'View visitor & email IDs →' : undefined}
+        />
         <MetricCard label="Total Sessions" value={kpis.totalSessions} accent="teal" />
-        <MetricCard label="Today's Visitors" value={kpis.todayVisitors} accent="amber" />
+        <MetricCard
+          label="Today's Visitors"
+          value={kpis.todayVisitors}
+          accent="amber"
+          onClick={onViewTodayVisitors}
+          interactiveHint={onViewTodayVisitors ? 'View visitor & email details →' : undefined}
+        />
         <MetricCard label="Yesterday's Visitors" value={kpis.yesterdayVisitors} accent="slate" />
         <MetricCard label="Last 7 Days Visitors" value={kpis.last7DaysVisitors} accent="navy" />
         <MetricCard label="Last 30 Days Visitors" value={kpis.last30DaysVisitors} accent="teal" />

@@ -414,19 +414,333 @@ const sendAdminAndCustomerEmails = async (env, payload, signedFiles) => {
   return { adminResult, customerResult };
 };
 
+/**
+ * Verifies Supabase Admin JWT via Supabase Auth `/auth/v1/user` endpoint.
+ * Prevents unauthorized public abuse of the bulk email marketing API.
+ */
+const verifyAdminAuthToken = async (request, env) => {
+  const authHeader = request.headers.get('Authorization') || '';
+  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (!token) {
+    return { ok: false, status: 401, error: 'Missing admin Authorization Bearer token. Please sign in to the Admin Panel.' };
+  }
+
+  const supabaseUrl = (env.SUPABASE_URL || '').trim().replace(/\/$/, '');
+  const apiKey = (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || '').trim();
+  if (!supabaseUrl || !apiKey) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'Worker is missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY / SUPABASE_ANON_KEY to verify Admin login.',
+    };
+  }
+
+  try {
+    const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      method: 'GET',
+      headers: {
+        apikey: apiKey,
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!userRes.ok) {
+      return { ok: false, status: 401, error: 'Invalid or expired admin session. Please sign in again.' };
+    }
+    const user = await userRes.json();
+    if (!user?.id) {
+      return { ok: false, status: 401, error: 'Unable to verify administrator account.' };
+    }
+    return { ok: true, email: user.email || null };
+  } catch (err) {
+    return { ok: false, status: 502, error: err?.message || 'Auth verification request failed.' };
+  }
+};
+
+const renderMarketingEmailHtml = ({ recipientName, subject, messageBody, ctaLabel, ctaUrl }) => {
+  const personalizedBody = escapeHtml(
+    String(messageBody || '').replace(/\{\{\s*name\s*\}\}/gi, recipientName || 'Valued Client')
+  ).replace(/\r?\n/g, '<br/>');
+
+  const safeCtaUrl =
+    ctaUrl && /^https?:\/\//i.test(String(ctaUrl).trim()) ? String(ctaUrl).trim() : null;
+  const safeCtaLabel = ctaLabel ? escapeHtml(String(ctaLabel).trim()) : 'Explore Services';
+
+  return `
+    <div style="font-family:'Segoe UI',Arial,sans-serif;max-width:640px;margin:0 auto;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;background:#ffffff;">
+      <div style="background:#17283C;color:#ffffff;padding:24px 28px;">
+        <h1 style="margin:0;font-size:20px;color:#20B6A3;">Easy Way Documenting</h1>
+        <p style="margin:6px 0 0;font-size:13px;color:#e5e7eb;">${escapeHtml(subject)}</p>
+      </div>
+      <div style="padding:26px 28px;color:#263445;font-size:14px;line-height:1.7;">
+        ${personalizedBody}
+        ${
+          safeCtaUrl
+            ? `<div style="margin:24px 0 8px;">
+                 <a href="${escapeHtml(safeCtaUrl)}" style="display:inline-block;background:#20B6A3;color:#ffffff;font-weight:700;font-size:13px;text-decoration:none;padding:12px 22px;border-radius:10px;">
+                   ${safeCtaLabel}
+                 </a>
+               </div>`
+            : ''
+        }
+      </div>
+      <div style="background:#F7F5F0;padding:16px 28px;font-size:12px;color:#5C6E82;border-top:1px solid #e5e7eb;">
+        <strong style="color:#17283C;">Easy Way Documenting</strong> — Academic Formatting • Full-Stack Development • Graphic &amp; UI/UX Design<br/>
+        Need help? Reply to this email or WhatsApp us at +91 98842 15538.
+      </div>
+    </div>
+  `;
+};
+
+const chunkArray = (arr, size) => {
+  const chunks = [];
+  for (let i = 0; i < arr.length; i += size) {
+    chunks.push(arr.slice(i, i + size));
+  }
+  return chunks;
+};
+
+/**
+ * Sends individualized marketing emails to up to 500 recipients per request using
+ * Resend Batch API (/emails/batch, 100/request) or Brevo Batch API (/v3/smtp/email messageVersions, 100/request).
+ */
+const sendBulkEmailBatch = async (env, { recipients, subject, messageBody, ctaLabel, ctaUrl, replyTo }) => {
+  const apiKey = (env.EMAIL_API_KEY || '').trim();
+  const provider =
+    (env.EMAIL_PROVIDER || '').trim().toLowerCase() ||
+    (apiKey.startsWith('xkeysib-') ? 'brevo' : 'resend');
+
+  if (!apiKey) {
+    return {
+      ok: false,
+      status: 503,
+      provider,
+      error: 'Missing EMAIL_API_KEY secret in Cloudflare Worker environment.',
+    };
+  }
+
+  const fromHeader = (
+    env.EMAIL_FROM || 'Easy Way Documenting <onboarding@resend.dev>'
+  ).trim();
+  const resolvedReplyTo = (replyTo || env.ADMIN_EMAIL || 'easywaydocumenting@gmail.com').trim();
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+  const seen = new Set();
+  const validRecipients = [];
+  const invalidEmails = [];
+
+  for (const item of recipients) {
+    const rawEmail = typeof item === 'string' ? item : item?.email;
+    const rawName = typeof item === 'string' ? '' : item?.name;
+    const cleanEmail = String(rawEmail || '').trim().toLowerCase();
+    if (!cleanEmail) continue;
+    if (!emailRegex.test(cleanEmail)) {
+      invalidEmails.push(cleanEmail);
+      continue;
+    }
+    if (!seen.has(cleanEmail)) {
+      seen.add(cleanEmail);
+      validRecipients.push({
+        email: cleanEmail,
+        name: String(rawName || '').trim() || 'Valued Client',
+      });
+    }
+  }
+
+  if (validRecipients.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      provider,
+      error: 'No valid email addresses found in recipients list.',
+      invalidEmails,
+    };
+  }
+
+  if (validRecipients.length > 500) {
+    return {
+      ok: false,
+      status: 400,
+      provider,
+      error: 'Maximum 500 recipients allowed per single API request. Split into multiple batches.',
+    };
+  }
+
+  const batches = chunkArray(validRecipients, 100);
+  let sentCount = 0;
+  let failedCount = 0;
+  const batchErrors = [];
+
+  for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+    const batch = batches[bIdx];
+
+    if (provider === 'brevo') {
+      const senderMatch = fromHeader.match(/^(.*?)<([^>]+)>$/);
+      const sender = senderMatch
+        ? { name: senderMatch[1].trim(), email: senderMatch[2].trim() }
+        : { name: 'Easy Way Documenting', email: resolvedReplyTo };
+
+      const messageVersions = batch.map((r) => {
+        const subj = String(subject).replace(/\{\{\s*name\s*\}\}/gi, r.name);
+        const text = String(messageBody).replace(/\{\{\s*name\s*\}\}/gi, r.name);
+        const html = renderMarketingEmailHtml({
+          recipientName: r.name,
+          subject: subj,
+          messageBody,
+          ctaLabel,
+          ctaUrl,
+        });
+        return {
+          to: [{ email: r.email, name: r.name }],
+          subject: subj,
+          htmlContent: html,
+          textContent: text,
+        };
+      });
+
+      const brevoRes = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': apiKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender,
+          replyTo: { email: resolvedReplyTo },
+          subject: String(subject).replace(/\{\{\s*name\s*\}\}/gi, 'Valued Client'),
+          htmlContent: '<p>Easy Way Documenting</p>',
+          messageVersions,
+        }),
+      });
+
+      if (brevoRes.ok) {
+        sentCount += batch.length;
+      } else {
+        failedCount += batch.length;
+        const errText = await brevoRes.text();
+        batchErrors.push(`Batch ${bIdx + 1}: Brevo (${brevoRes.status}) ${errText.slice(0, 180)}`);
+      }
+      continue;
+    }
+
+    // Default: Resend official `/emails/batch` endpoint (up to 100 individualized emails per call)
+    const resendBatchPayload = batch.map((r) => {
+      const subj = String(subject).replace(/\{\{\s*name\s*\}\}/gi, r.name);
+      const text = String(messageBody).replace(/\{\{\s*name\s*\}\}/gi, r.name);
+      const html = renderMarketingEmailHtml({
+        recipientName: r.name,
+        subject: subj,
+        messageBody,
+        ctaLabel,
+        ctaUrl,
+      });
+      return {
+        from: fromHeader,
+        to: [r.email],
+        reply_to: resolvedReplyTo,
+        subject: subj,
+        html,
+        text,
+      };
+    });
+
+    const resendRes = await fetch('https://api.resend.com/emails/batch', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(resendBatchPayload),
+    });
+
+    if (resendRes.ok) {
+      sentCount += batch.length;
+    } else {
+      failedCount += batch.length;
+      const errText = await resendRes.text();
+      batchErrors.push(`Batch ${bIdx + 1}: Resend (${resendRes.status}) ${errText.slice(0, 180)}`);
+    }
+  }
+
+  return {
+    ok: sentCount > 0,
+    status: sentCount > 0 ? 200 : 502,
+    provider,
+    totalRequested: recipients.length,
+    uniqueValid: validRecipients.length,
+    invalidEmails,
+    sentCount,
+    failedCount,
+    batchErrors,
+  };
+};
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
     if (url.pathname === '/api/health') {
+      const apiKey = (env.EMAIL_API_KEY || '').trim();
+      const emailProvider = apiKey
+        ? (env.EMAIL_PROVIDER || '').trim().toLowerCase() ||
+          (apiKey.startsWith('xkeysib-') ? 'brevo' : 'resend')
+        : null;
       return jsonResponse({
         ok: true,
         services: {
           supabaseAdmin: Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY),
           whatsappCloud: Boolean(env.WHATSAPP_ACCESS_TOKEN && env.WHATSAPP_PHONE_NUMBER_ID),
-          emailService: Boolean(env.EMAIL_API_KEY),
+          emailService: Boolean(apiKey),
+          emailProvider,
+          bulkEmailReady: Boolean(
+            apiKey && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)
+          ),
+          maxBatchPerCall: 500,
         },
       });
+    }
+
+    if (url.pathname === '/api/admin/bulk-email') {
+      if (request.method !== 'POST') {
+        return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405);
+      }
+
+      const authCheck = await verifyAdminAuthToken(request, env);
+      if (!authCheck.ok) {
+        return jsonResponse({ ok: false, error: authCheck.error }, authCheck.status);
+      }
+
+      try {
+        const body = await request.json();
+        const subject = String(body.subject || '').trim();
+        const messageBody = String(body.messageBody || '').trim();
+        const recipients = Array.isArray(body.recipients) ? body.recipients : [];
+
+        if (subject.length < 2) {
+          return jsonResponse({ ok: false, error: 'Email subject is required (min 2 characters).' }, 400);
+        }
+        if (messageBody.length < 5) {
+          return jsonResponse({ ok: false, error: 'Marketing message content is required.' }, 400);
+        }
+        if (recipients.length === 0) {
+          return jsonResponse({ ok: false, error: 'Please select or enter at least 1 recipient email.' }, 400);
+        }
+
+        const result = await sendBulkEmailBatch(env, {
+          recipients,
+          subject,
+          messageBody,
+          ctaLabel: body.ctaLabel,
+          ctaUrl: body.ctaUrl,
+          replyTo: body.replyTo,
+        });
+
+        return jsonResponse(result, result.status || 200);
+      } catch (err) {
+        return jsonResponse(
+          { ok: false, error: err?.message || 'Unexpected error processing bulk email batch.' },
+          500
+        );
+      }
     }
 
     if (url.pathname === '/api/track') {

@@ -55,6 +55,7 @@ import {
   type GrowthRecommendationRecord,
   type RecommendationStatus,
   type AnalyticsGoalRecord,
+  type BulkEmailRecipient,
 } from '../lib/biStorage';
 import {
   DateRangeToolbar,
@@ -75,6 +76,7 @@ import {
   AdminExportReportsSection,
   AdminAnalyticsSettingsSection,
 } from '../components/admin/AdminGrowthAndReportsSections';
+import { AdminBulkEmailSection } from '../components/admin/AdminBulkEmailSection';
 import {
   fetchDynamicConfig,
   getDefaultConfigBundle,
@@ -151,6 +153,7 @@ import {
   Bell,
   KeyRound,
   MapPin,
+  Send,
 } from 'lucide-react';
 
 export const AdminDashboard: React.FC = () => {
@@ -192,6 +195,7 @@ export const AdminDashboard: React.FC = () => {
     | 'behaviour'
     | 'enquiries'
     | 'campaigns'
+    | 'bulk-email'
     | 'insights'
     | 'revenue'
     | 'export'
@@ -210,6 +214,10 @@ export const AdminDashboard: React.FC = () => {
   const [analyticsSourceFilter, setAnalyticsSourceFilter] = useState<string>('All');
   const [analyticsDeviceFilter, setAnalyticsDeviceFilter] = useState<string>('All');
   const [analyticsServiceFilter, setAnalyticsServiceFilter] = useState<string>('All');
+  const [visitorModalScope, setVisitorModalScope] = useState<'today' | 'total' | null>(null);
+  const [todayVisitorFilter, setTodayVisitorFilter] = useState<'all' | 'identified' | 'anonymous'>('all');
+  const [todayVisitorSearch, setTodayVisitorSearch] = useState<string>('');
+  const [preselectedMailRecipients, setPreselectedMailRecipients] = useState<BulkEmailRecipient[]>([]);
 
   const handleResetAnalyticsFilters = () => {
     setDatePreset('last_30_days');
@@ -1836,6 +1844,7 @@ export const AdminDashboard: React.FC = () => {
                 { id: 'behaviour', label: 'Visitors & Behaviour' },
                 { id: 'enquiries', label: `Enquiries (${enquiries.length})` },
                 { id: 'campaigns', label: 'Campaigns' },
+                { id: 'bulk-email', label: 'Bulk Email (500+)' },
                 { id: 'insights', label: 'Growth Insights' },
                 { id: 'revenue', label: 'Revenue' },
                 { id: 'export', label: 'Export' },
@@ -1928,7 +1937,20 @@ export const AdminDashboard: React.FC = () => {
         )}
 
         {!isLoadingData && activeTab === 'overview' && (
-          <AdminOverviewSection snapshot={biSnapshot} goals={biGoals} />
+          <AdminOverviewSection
+            snapshot={biSnapshot}
+            goals={biGoals}
+            onViewTotalVisitors={() => {
+              setTodayVisitorFilter('all');
+              setTodayVisitorSearch('');
+              setVisitorModalScope('total');
+            }}
+            onViewTodayVisitors={() => {
+              setTodayVisitorFilter('all');
+              setTodayVisitorSearch('');
+              setVisitorModalScope('today');
+            }}
+          />
         )}
         {!isLoadingData && activeTab === 'live' && (
           <AdminLiveVisitorsSection snapshot={biSnapshot} />
@@ -1951,6 +1973,17 @@ export const AdminDashboard: React.FC = () => {
             campaigns={biCampaigns}
             onCreateCampaign={handleCreateCampaign}
             onDeleteCampaign={handleDeleteCampaign}
+          />
+        )}
+        {!isLoadingData && activeTab === 'bulk-email' && (
+          <AdminBulkEmailSection
+            enquiries={enquiries}
+            contactMessages={contactMessages}
+            visitorMatchedIds={new Set(biSessions.map((s) => s.visitorId))}
+            preselectedRecipients={preselectedMailRecipients}
+            onClearPreselected={() => setPreselectedMailRecipients([])}
+            adminEmail={signedInAdminEmail || notifyEmailInput}
+            onToast={showToast}
           />
         )}
         {!isLoadingData && activeTab === 'insights' && (
@@ -3963,6 +3996,424 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Total / Today's Visitors & Contact Emails Modal */}
+      {visitorModalScope && (() => {
+        const isTodayScope = visitorModalScope === 'today';
+        const now = new Date();
+        const todayStart = new Date(now);
+        todayStart.setHours(0, 0, 0, 0);
+        const scopeStartMs = isTodayScope
+          ? todayStart.getTime()
+          : biSnapshot.periodStart.getTime();
+
+        const scopedVisitors = isTodayScope
+          ? biSnapshot.todayVisitorsDetails
+          : biSnapshot.allVisitorsDetails;
+
+        const matchedIds = new Set(
+          scopedVisitors
+            .map((v) => v.matchedEnquiry?.id)
+            .filter(Boolean) as string[]
+        );
+
+        const scopedUnlinkedEnquiries = enquiries.filter(
+          (q) =>
+            new Date(q.submissionDate).getTime() >= scopeStartMs &&
+            !matchedIds.has(q.id)
+        );
+        const scopedContactMsgs = contactMessages.filter(
+          (m) => new Date(m.createdAt).getTime() >= scopeStartMs
+        );
+
+        // Deduplicated list of ALL captured email IDs in this scope for 1-click Bulk Marketing
+        const capturedEmailList: BulkEmailRecipient[] = [];
+        const seenEmails = new Set<string>();
+        const pushRecipient = (email?: string, name?: string, source?: string) => {
+          const clean = (email || '').trim().toLowerCase();
+          if (!clean || !clean.includes('@') || seenEmails.has(clean)) return;
+          seenEmails.add(clean);
+          capturedEmailList.push({ email: clean, name: name || undefined, source });
+        };
+        scopedVisitors.forEach((v) => {
+          if (v.matchedEnquiry) {
+            pushRecipient(
+              v.matchedEnquiry.customer.email,
+              v.matchedEnquiry.customer.name,
+              v.matchedEnquiry.selectedCategory
+            );
+          }
+        });
+        scopedUnlinkedEnquiries.forEach((q) => {
+          pushRecipient(q.customer.email, q.customer.name, q.selectedCategory);
+        });
+        scopedContactMsgs.forEach((m) => {
+          pushRecipient(m.email, m.name, 'Contact Inbox');
+        });
+
+        const identifiedCount = scopedVisitors.filter((v) => Boolean(v.matchedEnquiry)).length;
+        const anonymousCount = scopedVisitors.length - identifiedCount;
+        const qLower = todayVisitorSearch.trim().toLowerCase();
+
+        const filteredVisitors = scopedVisitors.filter((v) => {
+          if (todayVisitorFilter === 'identified' && !v.matchedEnquiry) return false;
+          if (todayVisitorFilter === 'anonymous' && v.matchedEnquiry) return false;
+          if (!qLower) return true;
+          const hay = [
+            v.visitorId,
+            v.trafficSource,
+            v.utmCampaign,
+            v.deviceType,
+            v.browserFamily,
+            v.landingPage,
+            v.currentPage,
+            v.matchedEnquiry?.customer.name,
+            v.matchedEnquiry?.customer.email,
+            v.matchedEnquiry?.customer.phone,
+            v.matchedEnquiry?.selectedCategory,
+            v.matchedEnquiry?.projectTitle,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          return hay.includes(qLower);
+        });
+
+        const handleOpenBulkComposerWithCaptured = () => {
+          setPreselectedMailRecipients(capturedEmailList);
+          setVisitorModalScope(null);
+          setActiveTab('bulk-email');
+          showToast(
+            `Loaded ${capturedEmailList.length} captured email ID(s) into Bulk Email Marketing.`,
+            'info'
+          );
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#17283C]/70 backdrop-blur-sm">
+            <div className="bg-white rounded-3xl w-full max-w-4xl max-h-[88vh] overflow-hidden shadow-2xl border border-gray-200 flex flex-col">
+              {/* Header */}
+              <div className="bg-[#17283C] text-white px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold font-['Poppins',sans-serif] flex flex-wrap items-center gap-2">
+                    <Users className="w-5 h-5 text-[#20B6A3]" />
+                    <span>
+                      {isTodayScope
+                        ? "Today's Visitors & Contact Details"
+                        : 'Total Visitors & Captured Email IDs'}
+                    </span>
+                    <span className="text-xs font-bold bg-white/10 text-[#F2A65A] px-2.5 py-0.5 rounded-full">
+                      {scopedVisitors.length} Unique {isTodayScope ? 'Today' : 'in Period'}
+                    </span>
+                  </h2>
+                  <p className="text-[11px] text-gray-300 mt-0.5">
+                    Visitors who submitted an enquiry or contact form display their verified name, email &amp; details. Anonymous browsers never expose emails until submitted.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {capturedEmailList.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleOpenBulkComposerWithCaptured}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#20B6A3] hover:bg-[#199e8d] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Email All ({capturedEmailList.length})</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setVisitorModalScope(null)}
+                    className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors"
+                    aria-label="Close Visitors modal"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Controls */}
+              <div className="px-6 py-3.5 bg-[#F7F5F0]/80 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setTodayVisitorFilter('all')}
+                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                      todayVisitorFilter === 'all'
+                        ? 'bg-[#17283C] text-white'
+                        : 'bg-white text-[#5C6E82] border border-gray-200 hover:bg-gray-100'
+                    }`}
+                  >
+                    All Visitors ({scopedVisitors.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTodayVisitorFilter('identified')}
+                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                      todayVisitorFilter === 'identified'
+                        ? 'bg-[#20B6A3] text-white'
+                        : 'bg-white text-[#5C6E82] border border-gray-200 hover:bg-gray-100'
+                    }`}
+                  >
+                    With Email ({identifiedCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTodayVisitorFilter('anonymous')}
+                    className={`px-3 py-1.5 rounded-lg font-semibold cursor-pointer ${
+                      todayVisitorFilter === 'anonymous'
+                        ? 'bg-[#17283C] text-white'
+                        : 'bg-white text-[#5C6E82] border border-gray-200 hover:bg-gray-100'
+                    }`}
+                  >
+                    Anonymous ({anonymousCount})
+                  </button>
+                </div>
+
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Search email, name, source, page..."
+                    value={todayVisitorSearch}
+                    onChange={(e) => setTodayVisitorSearch(e.target.value)}
+                    className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-gray-200 bg-white text-xs text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3]/40"
+                  />
+                </div>
+              </div>
+
+              {/* Visitor List */}
+              <div className="p-6 overflow-y-auto space-y-4 flex-1">
+                {filteredVisitors.length === 0 && scopedUnlinkedEnquiries.length === 0 && scopedContactMsgs.length === 0 ? (
+                  <div className="text-center py-12 bg-[#F7F5F0]/50 rounded-2xl border border-dashed border-gray-200 text-xs text-[#5C6E82]">
+                    No visitors match the current filter.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredVisitors.map((v) => {
+                      const enq = v.matchedEnquiry;
+                      return (
+                        <div
+                          key={v.visitorId}
+                          className={`rounded-2xl p-4 border transition-colors ${
+                            enq
+                              ? 'bg-emerald-50/40 border-emerald-200'
+                              : 'bg-white border-gray-200/80'
+                          }`}
+                        >
+                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                            <div className="space-y-1.5">
+                              {enq ? (
+                                <>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-bold text-sm text-[#17283C]">
+                                      {enq.customer.name}
+                                    </span>
+                                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                      Email Captured • {enq.id}
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getStatusBadgeClass(
+                                        enq.status
+                                      )}`}
+                                    >
+                                      {normalizePipelineStage(enq.status)}
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#263445]">
+                                    <a
+                                      href={`mailto:${enq.customer.email}`}
+                                      className="inline-flex items-center gap-1 font-semibold text-[#20B6A3] hover:underline"
+                                    >
+                                      <Mail className="w-3.5 h-3.5" />
+                                      <span>{enq.customer.email}</span>
+                                    </a>
+                                    <span className="inline-flex items-center gap-1">
+                                      <Phone className="w-3.5 h-3.5 text-[#5C6E82]" />
+                                      <span>
+                                        {enq.customer.countryCode ? `${enq.customer.countryCode} ` : ''}
+                                        {enq.customer.phone}
+                                      </span>
+                                    </span>
+                                    {(enq.customer.city || enq.customer.state || enq.customer.organization) && (
+                                      <span className="inline-flex items-center gap-1 text-[#5C6E82]">
+                                        <MapPin className="w-3.5 h-3.5 text-[#F2A65A]" />
+                                        <span>
+                                          {[
+                                            enq.customer.organization,
+                                            enq.customer.city,
+                                            enq.customer.state,
+                                          ]
+                                            .filter(Boolean)
+                                            .join(' • ')}
+                                        </span>
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-xs text-[#17283C]">
+                                    <strong>Service:</strong> {enq.selectedCategory}
+                                    {enq.selectedServices.length > 0
+                                      ? ` (${enq.selectedServices.join(', ')})`
+                                      : ''}
+                                    {enq.projectTitle ? ` — ${enq.projectTitle}` : ''}
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-bold text-sm text-[#17283C]">
+                                      Anonymous Visitor
+                                    </span>
+                                    <span className="text-[10px] font-mono bg-gray-100 text-[#5C6E82] px-2 py-0.5 rounded">
+                                      ID: {v.visitorId.slice(0, 14)}
+                                    </span>
+                                    <span className="text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
+                                      No Form Submitted Yet (Email Unavailable)
+                                    </span>
+                                  </div>
+                                </>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#5C6E82] pt-1">
+                                <span>
+                                  Source: <strong className="text-[#17283C]">{v.trafficSource}</strong>
+                                  {v.utmCampaign ? ` (${v.utmCampaign})` : ''}
+                                </span>
+                                <span>
+                                  Device: <strong className="text-[#17283C]">{v.deviceType}</strong> • {v.browserFamily}
+                                </span>
+                                <span>
+                                  Pages: <strong className="text-[#17283C]">{v.landingPage}</strong> →{' '}
+                                  <strong className="text-[#17283C]">{v.currentPage}</strong> ({v.pageViewsCount} views)
+                                </span>
+                                <span>
+                                  Time: <strong className="text-[#17283C]">{v.engagementSeconds}s</strong>
+                                </span>
+                                <span>
+                                  Last Active:{' '}
+                                  <strong className="text-[#17283C]">
+                                    {new Date(v.lastSeenAt).toLocaleString('en-IN')}
+                                  </strong>
+                                </span>
+                              </div>
+                            </div>
+
+                            {enq && (
+                              <div className="flex sm:flex-col items-end gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setVisitorModalScope(null);
+                                    setActiveTab('enquiries');
+                                    setSelectedEnquiry(enq);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#17283C] hover:bg-[#20B6A3] text-white text-xs font-bold transition-colors cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Open Lead</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPreselectedMailRecipients([
+                                      { email: enq.customer.email, name: enq.customer.name, source: enq.selectedCategory },
+                                    ]);
+                                    setVisitorModalScope(null);
+                                    setActiveTab('bulk-email');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#20B6A3]/10 hover:bg-[#20B6A3]/20 text-[#17283C] text-[11px] font-semibold cursor-pointer"
+                                >
+                                  <Send className="w-3 h-3 text-[#20B6A3]" />
+                                  <span>Send Promo</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Additional enquiries / contact messages in this scope without a linked visitor session */}
+                    {(scopedUnlinkedEnquiries.length > 0 || scopedContactMsgs.length > 0) &&
+                      todayVisitorFilter !== 'anonymous' && (
+                        <div className="pt-3 border-t border-gray-200 space-y-2.5">
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-[#17283C]">
+                            Captured Customer &amp; Contact Emails ({scopedUnlinkedEnquiries.length + scopedContactMsgs.length})
+                          </h3>
+                          {scopedUnlinkedEnquiries.map((q) => (
+                            <div
+                              key={q.id}
+                              className="rounded-2xl p-4 bg-emerald-50/40 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <strong className="text-sm text-[#17283C]">{q.customer.name}</strong>
+                                  <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
+                                    Enquiry • {q.id}
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-3 text-[#263445]">
+                                  <a
+                                    href={`mailto:${q.customer.email}`}
+                                    className="font-semibold text-[#20B6A3] hover:underline"
+                                  >
+                                    {q.customer.email}
+                                  </a>
+                                  <span>{q.customer.phone}</span>
+                                  <span>{q.selectedCategory}</span>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setVisitorModalScope(null);
+                                  setActiveTab('enquiries');
+                                  setSelectedEnquiry(q);
+                                }}
+                                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#17283C] hover:bg-[#20B6A3] text-white text-xs font-bold cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Open Lead</span>
+                              </button>
+                            </div>
+                          ))}
+
+                          {scopedContactMsgs.map((msg) => (
+                            <div
+                              key={msg.id}
+                              className="rounded-2xl p-4 bg-blue-50/40 border border-blue-200 text-xs space-y-1"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <strong className="text-sm text-[#17283C]">{msg.name}</strong>
+                                <span className="text-[10px] font-bold bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full">
+                                  Contact Form Message
+                                </span>
+                                <span className="text-[11px] text-[#5C6E82]">
+                                  {new Date(msg.createdAt).toLocaleString('en-IN')}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-3 text-[#263445]">
+                                <a
+                                  href={`mailto:${msg.email}`}
+                                  className="font-semibold text-[#20B6A3] hover:underline"
+                                >
+                                  {msg.email}
+                                </a>
+                                {msg.phone && <span>{msg.phone}</span>}
+                                {msg.serviceOfInterest && <span>{msg.serviceOfInterest}</span>}
+                              </div>
+                              <p className="text-[#5C6E82] line-clamp-2">{msg.message}</p>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

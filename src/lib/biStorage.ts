@@ -393,3 +393,169 @@ export const saveAnalyticsGoal = async (goal: {
   if (error) return { ok: false, error: error.message };
   return { ok: true, record: { id, ...goal, createdAt: now } };
 };
+
+export interface BulkEmailRecipient {
+  email: string;
+  name?: string;
+  source?: string;
+}
+
+export interface BackendEmailHealth {
+  ok: boolean;
+  emailService: boolean;
+  emailProvider: string | null;
+  bulkEmailReady: boolean;
+  maxBatchPerCall: number;
+}
+
+export interface BulkEmailBatchResult {
+  ok: boolean;
+  provider?: string;
+  totalRequested?: number;
+  uniqueValid?: number;
+  invalidEmails?: string[];
+  sentCount: number;
+  failedCount: number;
+  batchErrors: string[];
+  error?: string;
+}
+
+export const fetchBackendEmailHealth = async (): Promise<BackendEmailHealth> => {
+  try {
+    const res = await fetch('/api/health', { method: 'GET' });
+    if (!res.ok) {
+      return { ok: false, emailService: false, emailProvider: null, bulkEmailReady: false, maxBatchPerCall: 500 };
+    }
+    const json = await res.json();
+    const s = json?.services || {};
+    return {
+      ok: Boolean(json?.ok),
+      emailService: Boolean(s.emailService),
+      emailProvider: s.emailProvider || null,
+      bulkEmailReady: Boolean(s.bulkEmailReady),
+      maxBatchPerCall: Number(s.maxBatchPerCall) || 500,
+    };
+  } catch {
+    return { ok: false, emailService: false, emailProvider: null, bulkEmailReady: false, maxBatchPerCall: 500 };
+  }
+};
+
+export const parseBulkRecipientText = (
+  raw: string
+): { valid: BulkEmailRecipient[]; invalid: string[] } => {
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  const seen = new Set<string>();
+  const valid: BulkEmailRecipient[] = [];
+  const invalid: string[] = [];
+
+  const tokens = raw
+    .split(/[\r\n,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  for (const token of tokens) {
+    // Support `Name <email@domain.com>` or plain `email@domain.com`
+    const angleMatch = token.match(/^(.*?)<([^>]+)>$/);
+    let candidateName = '';
+    let candidateEmail = token;
+    if (angleMatch) {
+      candidateName = angleMatch[1].replace(/^["']|["']$/g, '').trim();
+      candidateEmail = angleMatch[2].trim();
+    } else if (token.includes('\t')) {
+      const parts = token.split('\t').map((p) => p.trim());
+      const foundEmail = parts.find((p) => emailRe.test(p));
+      if (foundEmail) {
+        candidateEmail = foundEmail;
+        candidateName = parts.find((p) => p !== foundEmail) || '';
+      }
+    }
+
+    const cleanEmail = candidateEmail.replace(/^["'<]|["'>]$/g, '').trim().toLowerCase();
+    if (!cleanEmail || cleanEmail === 'email' || cleanEmail === 'e-mail') continue;
+
+    if (!emailRe.test(cleanEmail)) {
+      invalid.push(token);
+      continue;
+    }
+    if (!seen.has(cleanEmail)) {
+      seen.add(cleanEmail);
+      valid.push({
+        email: cleanEmail,
+        name: candidateName || undefined,
+      });
+    }
+  }
+
+  return { valid, invalid };
+};
+
+export const sendAdminBulkEmail = async (payload: {
+  accessToken: string;
+  recipients: BulkEmailRecipient[];
+  subject: string;
+  messageBody: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  replyTo?: string;
+  onProgress?: (done: number, total: number) => void;
+}): Promise<BulkEmailBatchResult> => {
+  const chunkSize = 500;
+  const total = payload.recipients.length;
+  let totalSent = 0;
+  let totalFailed = 0;
+  const allErrors: string[] = [];
+  const allInvalid: string[] = [];
+  let detectedProvider: string | undefined;
+
+  for (let i = 0; i < total; i += chunkSize) {
+    const slice = payload.recipients.slice(i, i + chunkSize);
+    try {
+      const res = await fetch('/api/admin/bulk-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${payload.accessToken}`,
+        },
+        body: JSON.stringify({
+          recipients: slice,
+          subject: payload.subject,
+          messageBody: payload.messageBody,
+          ctaLabel: payload.ctaLabel,
+          ctaUrl: payload.ctaUrl,
+          replyTo: payload.replyTo,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (json.provider) detectedProvider = json.provider;
+      if (Array.isArray(json.invalidEmails)) {
+        allInvalid.push(...json.invalidEmails);
+      }
+      if (!res.ok && !json.sentCount) {
+        totalFailed += slice.length;
+        allErrors.push(json.error || `HTTP ${res.status} while dispatching batch.`);
+      } else {
+        totalSent += Number(json.sentCount) || 0;
+        totalFailed += Number(json.failedCount) || 0;
+        if (Array.isArray(json.batchErrors)) {
+          allErrors.push(...json.batchErrors);
+        }
+      }
+    } catch (err: any) {
+      totalFailed += slice.length;
+      allErrors.push(err?.message || 'Network request to /api/admin/bulk-email failed.');
+    }
+    payload.onProgress?.(Math.min(total, i + slice.length), total);
+  }
+
+  return {
+    ok: totalSent > 0,
+    provider: detectedProvider,
+    totalRequested: total,
+    uniqueValid: total - allInvalid.length,
+    invalidEmails: allInvalid,
+    sentCount: totalSent,
+    failedCount: totalFailed,
+    batchErrors: allErrors,
+    error: totalSent === 0 ? allErrors[0] : undefined,
+  };
+};

@@ -205,15 +205,21 @@ export const MetricCard: React.FC<{
   value: string | number;
   sublabel?: string;
   accent?: 'navy' | 'teal' | 'amber' | 'slate';
-}> = ({ label, value, sublabel, accent = 'navy' }) => {
+  onClick?: () => void;
+  interactiveHint?: string;
+}> = ({ label, value, sublabel, accent = 'navy', onClick, interactiveHint }) => {
   const colorMap = {
     navy: 'text-[#17283C]',
     teal: 'text-[#20B6A3]',
     amber: 'text-[#F2A65A]',
     slate: 'text-[#263445]',
   };
-  return (
-    <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
+  const clickableClasses = onClick
+    ? 'cursor-pointer hover:border-[#20B6A3] hover:shadow-md transition-all text-left w-full group'
+    : '';
+
+  const content = (
+    <>
       <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5C6E82] block">
         {label}
       </span>
@@ -223,6 +229,29 @@ export const MetricCard: React.FC<{
         {value}
       </span>
       {sublabel && <span className="text-[11px] text-[#5C6E82] mt-1 block">{sublabel}</span>}
+      {interactiveHint && (
+        <span className="text-[10px] font-semibold text-[#20B6A3] group-hover:underline mt-1.5 block">
+          {interactiveHint}
+        </span>
+      )}
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`bg-white rounded-2xl p-4 sm:p-5 border border-gray-100 shadow-xs flex flex-col justify-between ${clickableClasses}`}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-100 shadow-xs flex flex-col justify-between">
+      {content}
     </div>
   );
 };

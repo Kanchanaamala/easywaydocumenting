@@ -45,6 +45,26 @@ export interface ServiceMetricRow {
   conversionRate: number;
 }
 
+export interface TodayVisitorDetail {
+  visitorId: string;
+  sessionsCount: number;
+  pageViewsCount: number;
+  engagementSeconds: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  landingPage: string;
+  currentPage: string;
+  trafficSource: string;
+  utmCampaign?: string;
+  deviceType: string;
+  browserFamily: string;
+  regionBroad: string;
+  isReturning: boolean;
+  matchedEnquiry?: ProjectEnquiry;
+}
+
+export type VisitorDetailRecord = TodayVisitorDetail;
+
 export interface AnalyticsOverviewSnapshot {
   periodStart: Date;
   periodEnd: Date;
@@ -68,6 +88,8 @@ export interface AnalyticsOverviewSnapshot {
     confirmedCustomers: number;
     conversionRate: number;
   };
+  todayVisitorsDetails: TodayVisitorDetail[];
+  allVisitorsDetails: VisitorDetailRecord[];
   live: {
     activeLast5MinCount: number;
     activeLast2MinCount: number;
@@ -673,6 +695,66 @@ export const computeBusinessIntelligenceSnapshot = (
     (stageCounts['Quotation sent'] || 0) +
     (stageCounts['Negotiation'] || 0);
 
+  const buildVisitorDetailList = (
+    sessionList: AnalyticsSessionRecord[]
+  ): VisitorDetailRecord[] => {
+    const vMap = new Map<string, AnalyticsSessionRecord[]>();
+    sessionList.forEach((s) => {
+      const arr = vMap.get(s.visitorId) || [];
+      arr.push(s);
+      vMap.set(s.visitorId, arr);
+    });
+
+    return Array.from(vMap.entries())
+      .map(([visitorId, sessArr]) => {
+        const sorted = [...sessArr].sort(
+          (a, b) => new Date(a.startedAt).getTime() - new Date(b.startedAt).getTime()
+        );
+        const first = sorted[0];
+        const latest = sorted[sorted.length - 1];
+        const sessIds = new Set(sorted.map((s) => s.sessionId));
+
+        const matchedEnquiry = cleanEnquiries.find(
+          (q) =>
+            (q.visitorId && q.visitorId === visitorId) ||
+            (q.sessionId && sessIds.has(q.sessionId))
+        );
+
+        return {
+          visitorId,
+          sessionsCount: sorted.length,
+          pageViewsCount: sorted.reduce((acc, s) => acc + (s.pageViewsCount || 1), 0),
+          engagementSeconds: sorted.reduce((acc, s) => acc + (s.engagementSeconds || 0), 0),
+          firstSeenAt: first.startedAt,
+          lastSeenAt: latest.lastActiveAt,
+          landingPage: first.landingPage || '/',
+          currentPage: latest.currentPage || latest.exitPage || '/',
+          trafficSource: latest.lastTouchSource || first.firstTouchSource || 'Direct',
+          utmCampaign: latest.utmCampaign || first.utmCampaign,
+          deviceType: latest.deviceType || 'Desktop',
+          browserFamily: latest.browserFamily || 'Other',
+          regionBroad: latest.regionBroad || 'Unspecified',
+          isReturning: sorted.some((s) => s.isReturning),
+          matchedEnquiry,
+        };
+      })
+      .sort((a, b) => {
+        if (Boolean(a.matchedEnquiry) !== Boolean(b.matchedEnquiry)) {
+          return a.matchedEnquiry ? -1 : 1;
+        }
+        return new Date(b.lastSeenAt).getTime() - new Date(a.lastSeenAt).getTime();
+      });
+  };
+
+  // Detailed list for Today's Visitors AND Total Unique Visitors (in selected period)
+  const todaySessList = cleanSessions.filter(
+    (s) =>
+      new Date(s.startedAt).getTime() >= todayStartMs ||
+      new Date(s.lastActiveAt).getTime() >= todayStartMs
+  );
+  const todayVisitorsDetails = buildVisitorDetailList(todaySessList);
+  const allVisitorsDetails = buildVisitorDetailList(sessions);
+
   return {
     periodStart: start,
     periodEnd: end,
@@ -696,6 +778,8 @@ export const computeBusinessIntelligenceSnapshot = (
       confirmedCustomers: confirmedOrdersCount,
       conversionRate,
     },
+    todayVisitorsDetails,
+    allVisitorsDetails,
     live: {
       activeLast5MinCount: liveSessions.length,
       activeLast2MinCount,
