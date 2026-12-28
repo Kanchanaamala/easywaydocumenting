@@ -43,6 +43,29 @@ const jsonResponse = (body, status = 200) =>
     },
   });
 
+const getSupabaseConfig = (env) => {
+  const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim().replace(/\/$/, '');
+  const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const authVerifyKey = (
+    env.SUPABASE_SERVICE_ROLE_KEY ||
+    env.SUPABASE_ANON_KEY ||
+    env.VITE_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+  return { supabaseUrl, serviceRoleKey, authVerifyKey };
+};
+
+const getEmailConfig = (env) => {
+  const apiKey = (env.EMAIL_API_KEY || env.RESEND_API_KEY || env.BREVO_API_KEY || '').trim();
+  const provider =
+    (env.EMAIL_PROVIDER || '').trim().toLowerCase() ||
+    (apiKey.startsWith('xkeysib-') ? 'brevo' : 'resend');
+  const fromHeader = (
+    env.EMAIL_FROM || 'Easy Way Documenting <onboarding@resend.dev>'
+  ).trim();
+  return { apiKey, provider, fromHeader, hasCustomFrom: Boolean((env.EMAIL_FROM || '').trim()) };
+};
+
 const escapeHtml = (str) =>
   String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -79,8 +102,7 @@ const validateEnquiryPayload = (body) => {
  * and generates 7-day signed URLs for attached files using SUPABASE_SERVICE_ROLE_KEY.
  */
 const verifySupabaseAndSignFiles = async (env, enquiryId, files) => {
-  const supabaseUrl = (env.SUPABASE_URL || '').trim().replace(/\/$/, '');
-  const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const { supabaseUrl, serviceRoleKey } = getSupabaseConfig(env);
 
   if (!supabaseUrl || !serviceRoleKey) {
     return {
@@ -248,18 +270,10 @@ const sendWhatsAppCloudNotification = async (env, payload) => {
  * Send Email via Resend or Brevo (auto-detected from EMAIL_PROVIDER or key prefix)
  */
 const sendSingleEmail = async (env, { to, subject, html, text, replyTo }) => {
-  const apiKey = (env.EMAIL_API_KEY || '').trim();
+  const { apiKey, provider, fromHeader } = getEmailConfig(env);
   if (!apiKey) {
     return { sent: false, reason: 'Missing EMAIL_API_KEY secret.' };
   }
-
-  const provider =
-    (env.EMAIL_PROVIDER || '').trim().toLowerCase() ||
-    (apiKey.startsWith('xkeysib-') ? 'brevo' : 'resend');
-
-  const fromHeader = (
-    env.EMAIL_FROM || 'Easy Way Documenting <onboarding@resend.dev>'
-  ).trim();
 
   if (provider === 'brevo') {
     const senderMatch = fromHeader.match(/^(.*?)<([^>]+)>$/);
@@ -425,13 +439,15 @@ const verifyAdminAuthToken = async (request, env) => {
     return { ok: false, status: 401, error: 'Missing admin Authorization Bearer token. Please sign in to the Admin Panel.' };
   }
 
-  const supabaseUrl = (env.SUPABASE_URL || '').trim().replace(/\/$/, '');
-  const apiKey = (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY || '').trim();
-  if (!supabaseUrl || !apiKey) {
+  const { supabaseUrl, authVerifyKey } = getSupabaseConfig(env);
+  if (!supabaseUrl || !authVerifyKey) {
+    const missingParts = [];
+    if (!supabaseUrl) missingParts.push('SUPABASE_URL (or VITE_SUPABASE_URL)');
+    if (!authVerifyKey) missingParts.push('SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_ANON_KEY)');
     return {
       ok: false,
       status: 503,
-      error: 'Worker is missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY / SUPABASE_ANON_KEY to verify Admin login.',
+      error: `Cloudflare Worker runtime environment is missing ${missingParts.join(' and ')}. Add them in Cloudflare Dashboard → Workers & Pages → easywaydocumenting → Settings → Variables and Secrets, then redeploy.`,
     };
   }
 
@@ -439,7 +455,7 @@ const verifyAdminAuthToken = async (request, env) => {
     const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
       method: 'GET',
       headers: {
-        apikey: apiKey,
+        apikey: authVerifyKey,
         Authorization: `Bearer ${token}`,
       },
     });
@@ -504,23 +520,16 @@ const chunkArray = (arr, size) => {
  * Resend Batch API (/emails/batch, 100/request) or Brevo Batch API (/v3/smtp/email messageVersions, 100/request).
  */
 const sendBulkEmailBatch = async (env, { recipients, subject, messageBody, ctaLabel, ctaUrl, replyTo }) => {
-  const apiKey = (env.EMAIL_API_KEY || '').trim();
-  const provider =
-    (env.EMAIL_PROVIDER || '').trim().toLowerCase() ||
-    (apiKey.startsWith('xkeysib-') ? 'brevo' : 'resend');
+  const { apiKey, provider, fromHeader } = getEmailConfig(env);
 
   if (!apiKey) {
     return {
       ok: false,
       status: 503,
       provider,
-      error: 'Missing EMAIL_API_KEY secret in Cloudflare Worker environment.',
+      error: 'Missing EMAIL_API_KEY (or RESEND_API_KEY / BREVO_API_KEY) secret in Cloudflare Worker environment.',
     };
   }
-
-  const fromHeader = (
-    env.EMAIL_FROM || 'Easy Way Documenting <onboarding@resend.dev>'
-  ).trim();
   const resolvedReplyTo = (replyTo || env.ADMIN_EMAIL || 'easywaydocumenting@gmail.com').trim();
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -679,21 +688,20 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === '/api/health') {
-      const apiKey = (env.EMAIL_API_KEY || '').trim();
-      const emailProvider = apiKey
-        ? (env.EMAIL_PROVIDER || '').trim().toLowerCase() ||
-          (apiKey.startsWith('xkeysib-') ? 'brevo' : 'resend')
-        : null;
+      const { apiKey, provider, hasCustomFrom } = getEmailConfig(env);
+      const { supabaseUrl, serviceRoleKey, authVerifyKey } = getSupabaseConfig(env);
       return jsonResponse({
         ok: true,
         services: {
-          supabaseAdmin: Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY),
+          supabaseAdmin: Boolean(supabaseUrl && serviceRoleKey),
           whatsappCloud: Boolean(env.WHATSAPP_ACCESS_TOKEN && env.WHATSAPP_PHONE_NUMBER_ID),
           emailService: Boolean(apiKey),
-          emailProvider,
-          bulkEmailReady: Boolean(
-            apiKey && env.SUPABASE_URL && (env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY)
-          ),
+          emailProvider: apiKey ? provider : null,
+          hasSupabaseUrl: Boolean(supabaseUrl),
+          hasSupabaseAuthKey: Boolean(authVerifyKey),
+          hasEmailApiKey: Boolean(apiKey),
+          hasEmailFrom: hasCustomFrom,
+          bulkEmailReady: Boolean(apiKey && supabaseUrl && authVerifyKey),
           maxBatchPerCall: 500,
         },
       });
@@ -758,8 +766,7 @@ export default {
           return jsonResponse({ ok: false, error: 'Invalid analytics event payload.' }, 400);
         }
 
-        const supabaseUrl = (env.SUPABASE_URL || '').trim().replace(/\/$/, '');
-        const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+        const { supabaseUrl, serviceRoleKey } = getSupabaseConfig(env);
         if (!supabaseUrl || !serviceRoleKey) {
           return jsonResponse({ ok: true, mode: 'validated-noop' });
         }

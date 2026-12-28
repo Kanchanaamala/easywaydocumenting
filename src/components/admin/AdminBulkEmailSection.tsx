@@ -334,17 +334,53 @@ export const AdminBulkEmailSection: React.FC<{
           ) : (
             <AlertCircle className="w-4 h-4 text-[#F2A65A] shrink-0 mt-0.5" />
           )}
-          <div>
-            <strong className="font-bold">
+          <div className="space-y-2">
+            <strong className="font-bold block">
               {health?.bulkEmailReady
                 ? `Bulk Email API Connected (${(health.emailProvider || 'resend').toUpperCase()} Batch Engine • Up to ${health.maxBatchPerCall} per request)`
-                : 'Bulk Email API Configuration Needed on Cloudflare Worker'}
+                : 'Cloudflare Worker Secrets Required to Send Emails'}
             </strong>
-            <p className="mt-0.5 opacity-90">
+            <p className="opacity-90">
               {health?.bulkEmailReady
                 ? 'Emails are sent individually in parallel API batches of 100 (500+ in one click) without exposing recipients to each other.'
-                : 'Ensure Worker secrets EMAIL_API_KEY (Resend or Brevo API key), EMAIL_FROM (verified domain sender), and SUPABASE_URL are set in Cloudflare Dashboard → Settings → Variables and Secrets.'}
+                : 'Add the missing items below in Cloudflare Dashboard → Workers & Pages → easywaydocumenting → Settings → Variables and Secrets, then redeploy:'}
             </p>
+            {health && !health.bulkEmailReady && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[11px]">
+                <div className="flex items-center gap-1.5">
+                  <span className={health.hasSupabaseUrl ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
+                    {health.hasSupabaseUrl ? '✓' : '✕'}
+                  </span>
+                  <span>
+                    <code>SUPABASE_URL</code> (or <code>VITE_SUPABASE_URL</code>)
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className={health.hasSupabaseAuthKey ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
+                    {health.hasSupabaseAuthKey ? '✓' : '✕'}
+                  </span>
+                  <span>
+                    <code>SUPABASE_SERVICE_ROLE_KEY</code> or <code>SUPABASE_ANON_KEY</code>
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className={health.hasEmailApiKey ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
+                    {health.hasEmailApiKey ? '✓' : '✕'}
+                  </span>
+                  <span>
+                    <code>EMAIL_API_KEY</code> (or <code>RESEND_API_KEY</code> / <code>BREVO_API_KEY</code>)
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className={health.hasEmailFrom ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
+                    {health.hasEmailFrom ? '✓' : '•'}
+                  </span>
+                  <span>
+                    <code>EMAIL_FROM</code> (verified domain needed for 500 external emails)
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
         <button
@@ -691,26 +727,32 @@ export const AdminBulkEmailSection: React.FC<{
           </div>
 
           {/* Real Observed Delivery Summary */}
-          {lastResult && (
-            <div
-              className={`rounded-2xl p-4 border text-xs space-y-1 ${
-                lastResult.sentCount > 0 && lastResult.failedCount === 0
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
-                  : 'bg-rose-50 border-rose-200 text-rose-950'
-              }`}
-            >
-              <div className="font-bold">
-                Batch Report ({(lastResult.provider || 'email').toUpperCase()}):{' '}
-                {lastResult.sentCount} Sent • {lastResult.failedCount} Failed
+          {lastResult && (() => {
+            const uniqueErrors = Array.from(
+              new Set(
+                [lastResult.error, ...lastResult.batchErrors].filter(Boolean) as string[]
+              )
+            );
+            return (
+              <div
+                className={`rounded-2xl p-4 border text-xs space-y-1 ${
+                  lastResult.sentCount > 0 && lastResult.failedCount === 0
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                    : 'bg-rose-50 border-rose-200 text-rose-950'
+                }`}
+              >
+                <div className="font-bold">
+                  Batch Report ({(lastResult.provider || 'email').toUpperCase()}):{' '}
+                  {lastResult.sentCount} Sent • {lastResult.failedCount} Failed
+                </div>
+                {uniqueErrors.map((err, i) => (
+                  <p key={i} className="text-[11px] leading-relaxed">
+                    {err}
+                  </p>
+                ))}
               </div>
-              {lastResult.error && <p>{lastResult.error}</p>}
-              {lastResult.batchErrors.map((err, i) => (
-                <p key={i} className="font-mono text-[11px]">
-                  {err}
-                </p>
-              ))}
-            </div>
-          )}
+            );
+          })()}
         </form>
       </div>
     </div>

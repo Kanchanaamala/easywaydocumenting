@@ -406,6 +406,10 @@ export interface BackendEmailHealth {
   emailProvider: string | null;
   bulkEmailReady: boolean;
   maxBatchPerCall: number;
+  hasSupabaseUrl: boolean;
+  hasSupabaseAuthKey: boolean;
+  hasEmailApiKey: boolean;
+  hasEmailFrom: boolean;
 }
 
 export interface BulkEmailBatchResult {
@@ -424,7 +428,17 @@ export const fetchBackendEmailHealth = async (): Promise<BackendEmailHealth> => 
   try {
     const res = await fetch('/api/health', { method: 'GET' });
     if (!res.ok) {
-      return { ok: false, emailService: false, emailProvider: null, bulkEmailReady: false, maxBatchPerCall: 500 };
+      return {
+        ok: false,
+        emailService: false,
+        emailProvider: null,
+        bulkEmailReady: false,
+        maxBatchPerCall: 500,
+        hasSupabaseUrl: false,
+        hasSupabaseAuthKey: false,
+        hasEmailApiKey: false,
+        hasEmailFrom: false,
+      };
     }
     const json = await res.json();
     const s = json?.services || {};
@@ -434,9 +448,23 @@ export const fetchBackendEmailHealth = async (): Promise<BackendEmailHealth> => 
       emailProvider: s.emailProvider || null,
       bulkEmailReady: Boolean(s.bulkEmailReady),
       maxBatchPerCall: Number(s.maxBatchPerCall) || 500,
+      hasSupabaseUrl: Boolean(s.hasSupabaseUrl ?? s.supabaseAdmin),
+      hasSupabaseAuthKey: Boolean(s.hasSupabaseAuthKey ?? s.supabaseAdmin),
+      hasEmailApiKey: Boolean(s.hasEmailApiKey ?? s.emailService),
+      hasEmailFrom: Boolean(s.hasEmailFrom),
     };
   } catch {
-    return { ok: false, emailService: false, emailProvider: null, bulkEmailReady: false, maxBatchPerCall: 500 };
+    return {
+      ok: false,
+      emailService: false,
+      emailProvider: null,
+      bulkEmailReady: false,
+      maxBatchPerCall: 500,
+      hasSupabaseUrl: false,
+      hasSupabaseAuthKey: false,
+      hasEmailApiKey: false,
+      hasEmailFrom: false,
+    };
   }
 };
 
