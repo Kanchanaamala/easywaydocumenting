@@ -395,9 +395,9 @@ export const Contact: React.FC = () => {
                         }`}
                       >
                         <option value="Academic Documentation Formatting">Academic Documentation Formatting</option>
-                        <option value="Website Development">Website Development</option>
+                        <option value="Full-Stack Development">Full-Stack Development</option>
                         <option value="Graphic Design">Graphic Design</option>
-                        <option value="UI/UX & Digital Design">UI/UX &amp; Digital Design</option>
+                        <option value="UI/UX & Digital Product Design">UI/UX &amp; Digital Product Design</option>
                         <option value="General Question / Quotation">General Question / Quotation</option>
                       </select>
                       {fieldErrors.serviceOfInterest && (

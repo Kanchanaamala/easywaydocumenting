@@ -449,10 +449,13 @@ const logTrackingError = async (source: string, message: string) => {
   }
 };
 
+let v3SessionTableUnavailable = false;
+
 const syncSessionToSupabase = async (attr: AttributionSnapshot, pagePath: string) => {
-  if (!isTrackingAllowed()) return;
+  if (!isTrackingAllowed() || v3SessionTableUnavailable) return;
 
   try {
+    const nowIso = new Date().toISOString();
     const { error } = await supabase.rpc('upsert_analytics_session', {
       p_session_id: attr.sessionId,
       p_visitor_id: attr.visitorId,
@@ -481,29 +484,46 @@ const syncSessionToSupabase = async (attr: AttributionSnapshot, pagePath: string
       p_is_test: attr.isTest,
     });
 
-    if (error && !sessionStartFired) {
-      // Fallback insert if migration v3 RPC is not yet executed
-      sessionStartFired = true;
-      await supabase.from('analytics_sessions').insert([
-        {
-          session_id: attr.sessionId,
-          visitor_id: attr.visitorId,
-          is_returning: attr.isReturning,
-          first_touch_source: attr.firstTouchSource,
-          last_touch_source: attr.lastTouchSource,
-          utm_source: attr.utmSource || null,
-          utm_medium: attr.utmMedium || null,
-          utm_campaign: attr.utmCampaign || null,
-          referrer_host: attr.referrerHost,
-          landing_page: attr.landingPage,
-          exit_page: pagePath,
-          current_page: pagePath,
-          device_type: attr.deviceType,
-          browser_family: attr.browserFamily,
-          region_broad: attr.regionBroad,
-          is_test: attr.isTest,
-        },
-      ]);
+    if (error) {
+      // Fallback upsert so heartbeats keep `last_active_at` live even if RPC is missing
+      const fallback = await supabase.from('analytics_sessions').upsert(
+        [
+          {
+            session_id: attr.sessionId,
+            visitor_id: attr.visitorId,
+            is_returning: attr.isReturning,
+            first_touch_source: attr.firstTouchSource,
+            last_touch_source: attr.lastTouchSource,
+            utm_source: attr.utmSource || null,
+            utm_medium: attr.utmMedium || null,
+            utm_campaign: attr.utmCampaign || null,
+            referrer_host: attr.referrerHost,
+            landing_page: attr.landingPage,
+            exit_page: pagePath,
+            current_page: pagePath,
+            device_type: attr.deviceType,
+            browser_family: attr.browserFamily,
+            region_broad: attr.regionBroad,
+            engagement_seconds: engagementSecondsInSession,
+            is_engaged:
+              engagementSecondsInSession >= 10 || pageViewsInSession >= 2 || maxScrollInSession >= 50,
+            max_scroll_depth: maxScrollInSession,
+            page_views_count: Math.max(1, pageViewsInSession),
+            last_active_at: nowIso,
+            is_test: attr.isTest,
+          },
+        ],
+        { onConflict: 'session_id' }
+      );
+      if (
+        fallback.error &&
+        (fallback.error.code === '42P01' || fallback.error.code === 'PGRST205')
+      ) {
+        v3SessionTableUnavailable = true;
+      } else if (fallback.error && !sessionStartFired) {
+        sessionStartFired = true;
+        void logTrackingError('session_sync', fallback.error.message || 'Session upsert failed');
+      }
     }
   } catch (err: any) {
     if (!sessionStartFired) {
@@ -769,16 +789,8 @@ export const getVisitorAnalyticsSummary = async (): Promise<VisitorAnalyticsSumm
   }
 };
 
-export const fetchAnalyticsSessions = async (limit = 5000): Promise<AnalyticsSessionRecord[]> => {
-  if (!isSupabaseConfigured) return [];
-  const { data, error } = await supabase
-    .from('analytics_sessions')
-    .select('*')
-    .order('last_active_at', { ascending: false })
-    .limit(limit);
-
-  if (error || !data) return [];
-  return data.map((row: any) => ({
+export const mapRawAnalyticsSessions = (data: any[]): AnalyticsSessionRecord[] =>
+  data.map((row: any) => ({
     sessionId: row.session_id,
     visitorId: row.visitor_id,
     isReturning: Boolean(row.is_returning),
@@ -808,18 +820,21 @@ export const fetchAnalyticsSessions = async (limit = 5000): Promise<AnalyticsSes
     lastActiveAt: row.last_active_at || row.started_at || new Date().toISOString(),
     isTest: Boolean(row.is_test),
   }));
-};
 
-export const fetchAnalyticsEvents = async (limit = 10000): Promise<AnalyticsEventRecord[]> => {
+export const fetchAnalyticsSessions = async (limit = 5000): Promise<AnalyticsSessionRecord[]> => {
   if (!isSupabaseConfigured) return [];
   const { data, error } = await supabase
-    .from('analytics_events')
+    .from('analytics_sessions')
     .select('*')
-    .order('created_at', { ascending: false })
+    .order('last_active_at', { ascending: false })
     .limit(limit);
 
   if (error || !data) return [];
-  return data.map((row: any) => ({
+  return mapRawAnalyticsSessions(data);
+};
+
+export const mapRawAnalyticsEvents = (data: any[]): AnalyticsEventRecord[] =>
+  data.map((row: any) => ({
     id: row.id,
     dedupKey: row.dedup_key || undefined,
     eventName: row.event_name,
@@ -837,6 +852,214 @@ export const fetchAnalyticsEvents = async (limit = 10000): Promise<AnalyticsEven
     isTest: Boolean(row.is_test),
     createdAt: row.created_at || new Date().toISOString(),
   }));
+
+export const fetchAnalyticsEvents = async (limit = 10000): Promise<AnalyticsEventRecord[]> => {
+  if (!isSupabaseConfigured) return [];
+  const { data, error } = await supabase
+    .from('analytics_events')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error || !data) return [];
+  return mapRawAnalyticsEvents(data);
+};
+
+/**
+ * Synthesizes real AnalyticsSessionRecord & `page_view` AnalyticsEventRecord arrays from
+ * actual rows in `page_views` so Overview & Live Visitors display real visitors even before
+ * `supabase_migration_v3_analytics.sql` is executed or when session RPCs haven't fired yet.
+ */
+export const synthesizeFromPageViews = (
+  pageViewRows: any[]
+): { sessions: AnalyticsSessionRecord[]; events: AnalyticsEventRecord[] } => {
+  if (!pageViewRows || pageViewRows.length === 0) {
+    return { sessions: [], events: [] };
+  }
+
+  const ordered = [...pageViewRows].sort(
+    (a, b) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
+  );
+
+  const normalizePvSource = (ref?: string | null): TrafficSourceChannel => {
+    if (!ref) return 'Direct';
+    const lower = ref.toLowerCase();
+    if (lower.includes('whatsapp') || lower.includes('wa.me')) return 'WhatsApp';
+    if (lower.includes('instagram')) return 'Instagram';
+    if (lower.includes('facebook') || lower.includes('fb')) return 'Facebook';
+    if (lower.includes('google')) return 'Google';
+    if (lower.includes('email') || lower.includes('mail')) return 'Email';
+    if (lower === 'direct') return 'Direct';
+    return 'External Referral';
+  };
+
+  const visitorBuckets = new Map<string, any[]>();
+  ordered.forEach((row) => {
+    const key = row.visitor_id || row.id;
+    const list = visitorBuckets.get(key) || [];
+    list.push(row);
+    visitorBuckets.set(key, list);
+  });
+
+  const sessions: AnalyticsSessionRecord[] = [];
+  const events: AnalyticsEventRecord[] = [];
+
+  visitorBuckets.forEach((rows, visitorKey) => {
+    let chunk: any[] = [];
+    let sessionIdx = 0;
+
+    const flushChunk = (grp: any[], isRet: boolean) => {
+      if (grp.length === 0) return;
+      const first = grp[0];
+      const last = grp[grp.length - 1];
+      const firstMs = new Date(first.created_at || Date.now()).getTime();
+      const lastMs = new Date(last.created_at || Date.now()).getTime();
+      const sid = `pv-sess-${visitorKey}-${firstMs}`;
+      const firstSrc = normalizePvSource(first.referrer);
+      const lastSrc = normalizePvSource(last.referrer);
+      const device = (last.device as 'Desktop' | 'Mobile' | 'Tablet') || 'Desktop';
+      const engSec = Math.max(15, Math.min(3600, Math.round((lastMs - firstMs) / 1000)));
+
+      sessions.push({
+        sessionId: sid,
+        visitorId: visitorKey,
+        isReturning: isRet,
+        firstTouchSource: firstSrc,
+        lastTouchSource: lastSrc,
+        referrerHost: first.referrer || 'Direct',
+        landingPage: first.path || '/',
+        exitPage: last.path || '/',
+        currentPage: last.path || '/',
+        deviceType: device,
+        browserFamily: 'Web Browser',
+        regionBroad: 'India',
+        engagementSeconds: engSec,
+        isEngaged: grp.length >= 2 || engSec >= 10,
+        maxScrollDepth: grp.length >= 2 ? 50 : 25,
+        pageViewsCount: grp.length,
+        startedAt: first.created_at || new Date().toISOString(),
+        lastActiveAt: last.created_at || first.created_at || new Date().toISOString(),
+        isTest: false,
+      });
+
+      grp.forEach((pv) => {
+        events.push({
+          id: `pv-ev-${pv.id}`,
+          eventName: 'page_view',
+          sessionId: sid,
+          visitorId: visitorKey,
+          pageUrl: pv.path || '/',
+          trafficSource: normalizePvSource(pv.referrer),
+          deviceCategory: (pv.device as string) || 'Desktop',
+          browserCategory: 'Web Browser',
+          metadata: { title: pv.page_title || pv.path || 'Page', source: 'page_views' },
+          isTest: false,
+          createdAt: pv.created_at || new Date().toISOString(),
+        });
+      });
+    };
+
+    rows.forEach((r) => {
+      if (chunk.length === 0) {
+        chunk.push(r);
+        return;
+      }
+      const prevMs = new Date(chunk[chunk.length - 1].created_at || 0).getTime();
+      const curMs = new Date(r.created_at || 0).getTime();
+      if (curMs - prevMs > SESSION_IDLE_MS) {
+        flushChunk(chunk, sessionIdx > 0);
+        sessionIdx += 1;
+        chunk = [r];
+      } else {
+        chunk.push(r);
+      }
+    });
+    flushChunk(chunk, sessionIdx > 0);
+  });
+
+  sessions.sort((a, b) => new Date(b.lastActiveAt).getTime() - new Date(a.lastActiveAt).getTime());
+  events.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  return { sessions, events };
+};
+
+export interface AnalyticsBundleResult {
+  sessions: AnalyticsSessionRecord[];
+  events: AnalyticsEventRecord[];
+  v3SchemaReady: boolean;
+  usingPageViewsFallback: boolean;
+}
+
+export const fetchAnalyticsDataWithFallback = async (
+  limit = 5000
+): Promise<AnalyticsBundleResult> => {
+  if (!isSupabaseConfigured) {
+    return { sessions: [], events: [], v3SchemaReady: false, usingPageViewsFallback: false };
+  }
+
+  const [sessRes, evRes, pvRes] = await Promise.all([
+    supabase
+      .from('analytics_sessions')
+      .select('*')
+      .order('last_active_at', { ascending: false })
+      .limit(limit),
+    supabase
+      .from('analytics_events')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit * 2),
+    supabase
+      .from('page_views')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit),
+  ]);
+
+  const v3SchemaReady = !sessRes.error && !evRes.error;
+  const v3Sessions = !sessRes.error && sessRes.data ? mapRawAnalyticsSessions(sessRes.data) : [];
+  const v3Events = !evRes.error && evRes.data ? mapRawAnalyticsEvents(evRes.data) : [];
+  const pvRows = !pvRes.error && pvRes.data ? pvRes.data : [];
+
+  if (pvRows.length === 0) {
+    return {
+      sessions: v3Sessions,
+      events: v3Events,
+      v3SchemaReady,
+      usingPageViewsFallback: false,
+    };
+  }
+
+  const synth = synthesizeFromPageViews(pvRows);
+  // Include synthesized sessions for any visitor/time-window not already covered by v3 analytics_sessions
+  const missingSessions = synth.sessions.filter((syn) => {
+    const synStart = new Date(syn.startedAt).getTime();
+    const synEnd = new Date(syn.lastActiveAt).getTime();
+    return !v3Sessions.some((real) => {
+      if (real.visitorId !== syn.visitorId) return false;
+      const realStart = new Date(real.startedAt).getTime();
+      const realEnd = new Date(real.lastActiveAt).getTime();
+      return Math.abs(realStart - synStart) <= SESSION_IDLE_MS || (synEnd >= realStart - 60000 && synStart <= realEnd + 60000);
+    });
+  });
+
+  const missingSessionIds = new Set(missingSessions.map((s) => s.sessionId));
+  const missingEvents =
+    v3Events.length === 0
+      ? synth.events
+      : synth.events.filter((ev) => missingSessionIds.has(ev.sessionId));
+
+  const mergedSessions = [...v3Sessions, ...missingSessions].sort(
+    (a, b) => new Date(b.lastActiveAt).getTime() - new Date(a.lastActiveAt).getTime()
+  );
+  const mergedEvents = [...v3Events, ...missingEvents].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+
+  return {
+    sessions: mergedSessions,
+    events: mergedEvents,
+    v3SchemaReady,
+    usingPageViewsFallback: missingSessions.length > 0 || !v3SchemaReady,
+  };
 };
 
 export const fetchAnalyticsErrorLogs = async (limit = 100): Promise<AnalyticsErrorLogRecord[]> => {

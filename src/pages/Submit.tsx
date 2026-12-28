@@ -41,9 +41,9 @@ const normalizeCategoryParam = (rawCat: string | null): string => {
   if (exactMatch) return exactMatch.name;
 
   if (lower.includes('academic')) return 'Academic Documentation Formatting';
-  if (lower.includes('web')) return 'Website Development';
+  if (lower.includes('full-stack') || lower.includes('web')) return 'Full-Stack Development';
   if (lower.includes('graphic')) return 'Graphic Design';
-  if (lower.includes('ui') || lower.includes('ux')) return 'UI/UX & Digital Design';
+  if (lower.includes('ui') || lower.includes('ux')) return 'UI/UX & Digital Product Design';
 
   return '';
 };

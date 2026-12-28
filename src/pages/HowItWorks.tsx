@@ -15,7 +15,7 @@ export const HowItWorks: React.FC = () => {
     {
       number: '01',
       title: 'Choose Your Service',
-      desc: 'Select from our specialized services across Academic Documentation Formatting, Website Development, Graphic Design, and UI/UX & Digital Design.',
+      desc: 'Select from our specialized services across Academic Documentation Formatting, Full-Stack Development, Graphic Design, and UI/UX & Digital Product Design.',
       icon: <MousePointerClick className="w-7 h-7 text-[#20B6A3]" />,
       actionText: 'Explore Service Catalog',
       actionLink: '/services',

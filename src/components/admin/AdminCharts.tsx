@@ -1,6 +1,7 @@
 import React from 'react';
 import type { CustomDateRange, DateRangePreset } from '../../lib/analyticsSelectors';
-import { Calendar, AlertCircle } from 'lucide-react';
+import { Filter, RotateCcw, AlertCircle } from 'lucide-react';
+import { SERVICE_CATEGORIES } from '../../data/servicesData';
 
 export const DateRangeToolbar: React.FC<{
   preset: DateRangePreset;
@@ -9,6 +10,14 @@ export const DateRangeToolbar: React.FC<{
   onCustomRangeChange: (r: CustomDateRange) => void;
   includeTestTraffic: boolean;
   onToggleTestTraffic: (v: boolean) => void;
+  sourceFilter?: string;
+  onSourceFilterChange?: (s: string) => void;
+  deviceFilter?: string;
+  onDeviceFilterChange?: (d: string) => void;
+  serviceFilter?: string;
+  onServiceFilterChange?: (s: string) => void;
+  onResetFilters?: () => void;
+  filteredSummary?: string;
 }> = ({
   preset,
   onPresetChange,
@@ -16,6 +25,14 @@ export const DateRangeToolbar: React.FC<{
   onCustomRangeChange,
   includeTestTraffic,
   onToggleTestTraffic,
+  sourceFilter = 'All',
+  onSourceFilterChange,
+  deviceFilter = 'All',
+  onDeviceFilterChange,
+  serviceFilter = 'All',
+  onServiceFilterChange,
+  onResetFilters,
+  filteredSummary,
 }) => {
   const presets: { id: DateRangePreset; label: string }[] = [
     { id: 'today', label: 'Today' },
@@ -28,60 +45,157 @@ export const DateRangeToolbar: React.FC<{
     { id: 'custom', label: 'Custom Range' },
   ];
 
+  const hasCustomFilters =
+    preset !== 'last_30_days' ||
+    sourceFilter !== 'All' ||
+    deviceFilter !== 'All' ||
+    serviceFilter !== 'All' ||
+    includeTestTraffic;
+
   return (
-    <div className="bg-white rounded-2xl p-4 border border-gray-200/80 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="inline-flex items-center gap-1 text-xs font-bold text-[#17283C] mr-1">
-          <Calendar className="w-3.5 h-3.5 text-[#20B6A3]" />
-          Period:
-        </span>
-        {presets.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => onPresetChange(p.id)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-              preset === p.id
-                ? 'bg-[#17283C] text-white shadow-xs'
-                : 'bg-[#F7F5F0] text-[#5C6E82] hover:bg-gray-200 hover:text-[#17283C]'
-            }`}
-          >
-            {p.label}
-          </button>
-        ))}
+    <div className="bg-white rounded-2xl p-3.5 sm:p-4 border border-[#20B6A3]/30 shadow-xs space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="w-7 h-7 rounded-lg bg-[#17283C] text-[#20B6A3] flex items-center justify-center shrink-0">
+            <Filter className="w-3.5 h-3.5" />
+          </span>
+          <div>
+            <h3 className="text-xs font-bold font-['Poppins',sans-serif] text-[#17283C] leading-tight">
+              Analytics Filter
+            </h3>
+            {filteredSummary && (
+              <p className="text-[11px] text-[#5C6E82] leading-tight">{filteredSummary}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5C6E82] cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeTestTraffic}
+              onChange={(e) => onToggleTestTraffic(e.target.checked)}
+              className="w-3.5 h-3.5 rounded text-[#20B6A3] focus:ring-[#20B6A3]"
+            />
+            <span>Include Test Traffic</span>
+          </label>
+
+          {hasCustomFilters && onResetFilters && (
+            <button
+              type="button"
+              onClick={onResetFilters}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F7F5F0] hover:bg-gray-200 text-[#17283C] text-[11px] font-semibold transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        {preset === 'custom' && (
-          <div className="flex items-center gap-2 text-xs">
-            <input
-              type="date"
-              aria-label="Custom From Date"
-              value={customRange.from}
-              onChange={(e) => onCustomRangeChange({ ...customRange, from: e.target.value })}
-              className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-[#F7F5F0]/50 text-[#17283C] font-medium"
-            />
-            <span className="text-gray-400">to</span>
-            <input
-              type="date"
-              aria-label="Custom To Date"
-              value={customRange.to}
-              onChange={(e) => onCustomRangeChange({ ...customRange, to: e.target.value })}
-              className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-[#F7F5F0]/50 text-[#17283C] font-medium"
-            />
-          </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <label className="block">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[#5C6E82] block mb-1">
+            Date Period
+          </span>
+          <select
+            aria-label="Analytics Date Period"
+            value={preset}
+            onChange={(e) => onPresetChange(e.target.value as DateRangePreset)}
+            className="w-full px-3 py-1.5 rounded-xl border border-gray-200 bg-[#F7F5F0]/70 text-xs font-semibold text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3]/40 cursor-pointer"
+          >
+            {presets.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {onSourceFilterChange && (
+          <label className="block">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#5C6E82] block mb-1">
+              Traffic Source
+            </span>
+            <select
+              aria-label="Analytics Traffic Source"
+              value={sourceFilter}
+              onChange={(e) => onSourceFilterChange(e.target.value)}
+              className="w-full px-3 py-1.5 rounded-xl border border-gray-200 bg-[#F7F5F0]/70 text-xs font-semibold text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3]/40 cursor-pointer"
+            >
+              <option value="All">All Sources</option>
+              <option value="WhatsApp">WhatsApp</option>
+              <option value="Instagram">Instagram</option>
+              <option value="Facebook">Facebook</option>
+              <option value="Google">Google Search</option>
+              <option value="Direct">Direct</option>
+              <option value="Email">Email</option>
+              <option value="External Referral">External Referral</option>
+            </select>
+          </label>
         )}
 
-        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5C6E82] cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={includeTestTraffic}
-            onChange={(e) => onToggleTestTraffic(e.target.checked)}
-            className="w-3.5 h-3.5 rounded text-[#20B6A3] focus:ring-[#20B6A3]"
-          />
-          <span>Include Test Traffic</span>
-        </label>
+        {onDeviceFilterChange && (
+          <label className="block">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#5C6E82] block mb-1">
+              Device Type
+            </span>
+            <select
+              aria-label="Analytics Device Type"
+              value={deviceFilter}
+              onChange={(e) => onDeviceFilterChange(e.target.value)}
+              className="w-full px-3 py-1.5 rounded-xl border border-gray-200 bg-[#F7F5F0]/70 text-xs font-semibold text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3]/40 cursor-pointer"
+            >
+              <option value="All">All Devices</option>
+              <option value="Mobile">Mobile</option>
+              <option value="Desktop">Desktop</option>
+              <option value="Tablet">Tablet</option>
+            </select>
+          </label>
+        )}
+
+        {onServiceFilterChange && (
+          <label className="block">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#5C6E82] block mb-1">
+              Service Category
+            </span>
+            <select
+              aria-label="Analytics Service Category"
+              value={serviceFilter}
+              onChange={(e) => onServiceFilterChange(e.target.value)}
+              className="w-full px-3 py-1.5 rounded-xl border border-gray-200 bg-[#F7F5F0]/70 text-xs font-semibold text-[#17283C] focus:outline-none focus:ring-2 focus:ring-[#20B6A3]/40 cursor-pointer"
+            >
+              <option value="All">All Services</option>
+              {SERVICE_CATEGORIES.map((cat) => (
+                <option key={cat.id} value={cat.name}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
+
+      {preset === 'custom' && (
+        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-gray-100 text-xs">
+          <span className="font-semibold text-[#5C6E82]">Custom Range:</span>
+          <input
+            type="date"
+            aria-label="Custom From Date"
+            value={customRange.from}
+            onChange={(e) => onCustomRangeChange({ ...customRange, from: e.target.value })}
+            className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-[#F7F5F0]/50 text-[#17283C] font-medium"
+          />
+          <span className="text-gray-400">to</span>
+          <input
+            type="date"
+            aria-label="Custom To Date"
+            value={customRange.to}
+            onChange={(e) => onCustomRangeChange({ ...customRange, to: e.target.value })}
+            className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-[#F7F5F0]/50 text-[#17283C] font-medium"
+          />
+        </div>
+      )}
     </div>
   );
 };

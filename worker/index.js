@@ -7,9 +7,9 @@
 
 const ALLOWED_SERVICE_CATEGORIES = new Set([
   'Academic Documentation Formatting',
-  'Website Development',
+  'Full-Stack Development',
   'Graphic Design',
-  'UI/UX & Digital Design',
+  'UI/UX & Digital Product Design',
 ]);
 
 const ALLOWED_TRACK_EVENTS = new Set([

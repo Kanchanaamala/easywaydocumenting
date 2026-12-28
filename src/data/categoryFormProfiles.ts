@@ -51,9 +51,9 @@ export const CATEGORY_FORM_PROFILES: Record<ServiceCategoryId, CategoryFormProfi
   },
   webdev: {
     categoryId: 'webdev',
-    categoryName: 'Website Development',
-    helperTitle: 'Website Development',
-    helperDescription: 'Pick the website service you need and describe your pages or goals briefly.',
+    categoryName: 'Full-Stack Development',
+    helperTitle: 'Full-Stack Development',
+    helperDescription: 'Pick the website, API, or full-stack service you need and describe your goals briefly.',
     requirementChips: [
       'Mobile-responsive pages',
       'Contact / enquiry form',
@@ -103,9 +103,9 @@ export const CATEGORY_FORM_PROFILES: Record<ServiceCategoryId, CategoryFormProfi
   },
   uiux: {
     categoryId: 'uiux',
-    categoryName: 'UI/UX & Digital Design',
-    helperTitle: 'UI/UX & Digital Design',
-    helperDescription: 'Choose the UI/UX capability you need and tell us a little about your screens.',
+    categoryName: 'UI/UX & Digital Product Design',
+    helperTitle: 'UI/UX & Digital Product Design',
+    helperDescription: 'Choose the UI/UX capability you need and tell us a little about your product or screens.',
     requirementChips: [
       'Figma screens & prototype',
       'Mobile app user flows',

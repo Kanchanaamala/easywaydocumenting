@@ -4,7 +4,6 @@ import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 import {
   getStoredEnquiries,
   getStoredFeedback,
-  updateEnquiryStatus,
   updateEnquiryLeadDetails,
   fetchLeadActivity,
   deleteProjectEnquiry,
@@ -29,8 +28,7 @@ import {
   getVisitorAnalyticsSummary,
   getEmptyAnalyticsSummary,
   clearAnalyticsByRetentionDays,
-  fetchAnalyticsSessions,
-  fetchAnalyticsEvents,
+  fetchAnalyticsDataWithFallback,
   fetchAnalyticsErrorLogs,
   trackEvent,
   getCurrentAttribution,
@@ -178,6 +176,9 @@ export const AdminDashboard: React.FC = () => {
   // Loading & Error State
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [v3SchemaPending, setV3SchemaPending] = useState<boolean>(false);
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
+  const [savingModalUpdates, setSavingModalUpdates] = useState<boolean>(false);
   const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
   const [deletingFileId, setDeletingFileId] = useState<string | null>(null);
   const [clearingAnalytics, setClearingAnalytics] = useState<boolean>(false);
@@ -206,6 +207,17 @@ export const AdminDashboard: React.FC = () => {
     to: new Date().toISOString().slice(0, 10),
   });
   const [includeTestTraffic, setIncludeTestTraffic] = useState<boolean>(false);
+  const [analyticsSourceFilter, setAnalyticsSourceFilter] = useState<string>('All');
+  const [analyticsDeviceFilter, setAnalyticsDeviceFilter] = useState<string>('All');
+  const [analyticsServiceFilter, setAnalyticsServiceFilter] = useState<string>('All');
+
+  const handleResetAnalyticsFilters = () => {
+    setDatePreset('last_30_days');
+    setAnalyticsSourceFilter('All');
+    setAnalyticsDeviceFilter('All');
+    setAnalyticsServiceFilter('All');
+    setIncludeTestTraffic(false);
+  };
 
   // BI Store State (actual live Supabase data only)
   const [biSessions, setBiSessions] = useState<AnalyticsSessionRecord[]>([]);
@@ -310,8 +322,7 @@ export const AdminDashboard: React.FC = () => {
       getContactMessages(),
       getVisitorAnalyticsSummary(),
       fetchDynamicConfig(),
-      fetchAnalyticsSessions(),
-      fetchAnalyticsEvents(),
+      fetchAnalyticsDataWithFallback(),
       fetchAnalyticsCampaigns(),
       fetchAnalyticsGoals(),
       fetchGrowthRecommendations(),
@@ -340,12 +351,15 @@ export const AdminDashboard: React.FC = () => {
       setNotifyWhatsAppInput(cfg.notificationSettings.whatsappNumber);
       setAnalyticsSettings(cfg.analyticsSettings);
     }
-    if (results[5].status === 'fulfilled') setBiSessions(results[5].value);
-    if (results[6].status === 'fulfilled') setBiEvents(results[6].value);
-    if (results[7].status === 'fulfilled') setBiCampaigns(results[7].value);
-    if (results[8].status === 'fulfilled') setBiGoals(results[8].value);
-    if (results[9].status === 'fulfilled') setBiInsights(results[9].value);
-    if (results[10].status === 'fulfilled') setBiErrorLogs(results[10].value);
+    if (results[5].status === 'fulfilled') {
+      setBiSessions(results[5].value.sessions);
+      setBiEvents(results[5].value.events);
+      setV3SchemaPending(!results[5].value.v3SchemaReady);
+    }
+    if (results[6].status === 'fulfilled') setBiCampaigns(results[6].value);
+    if (results[7].status === 'fulfilled') setBiGoals(results[7].value);
+    if (results[8].status === 'fulfilled') setBiInsights(results[8].value);
+    if (results[9].status === 'fulfilled') setBiErrorLogs(results[9].value);
     setIsLoadingData(false);
   }, []);
 
@@ -455,6 +469,30 @@ export const AdminDashboard: React.FC = () => {
       supabase.removeChannel(channel);
     };
   }, [isAuthenticated, reloadData]);
+
+  // Auto-refresh live visitor & session telemetry every 20s while viewing Live Visitors or Overview
+  useEffect(() => {
+    if (!isAuthenticated || !isSupabaseConfigured) return;
+    if (activeTab !== 'live' && activeTab !== 'overview') return;
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      Promise.allSettled([fetchAnalyticsDataWithFallback(), getVisitorAnalyticsSummary()]).then(
+        ([bundleRes, legacyRes]) => {
+          if (bundleRes.status === 'fulfilled') {
+            setBiSessions(bundleRes.value.sessions);
+            setBiEvents(bundleRes.value.events);
+            setV3SchemaPending(!bundleRes.value.v3SchemaReady);
+          }
+          if (legacyRes.status === 'fulfilled') {
+            setVisitorStats(legacyRes.value);
+          }
+        }
+      );
+    }, 20000);
+
+    return () => window.clearInterval(timer);
+  }, [isAuthenticated, activeTab]);
 
   // When opening an enquiry modal, sync its CRM status, notes, confirmed order value, follow-up date & activity timeline
   useEffect(() => {
@@ -595,13 +633,14 @@ export const AdminDashboard: React.FC = () => {
         item.selectedCategory === categoryFilter ||
         (categoryFilter === 'Academic Documentation Formatting' &&
           item.selectedCategory.toLowerCase().includes('academic')) ||
-        (categoryFilter === 'Website Development' &&
-          item.selectedCategory.toLowerCase().includes('web')) ||
+        (categoryFilter === 'Full-Stack Development' &&
+          (item.selectedCategory.toLowerCase().includes('full-stack') ||
+            item.selectedCategory.toLowerCase().includes('web'))) ||
         (categoryFilter === 'Graphic Design' &&
           item.selectedCategory.toLowerCase().includes('graphic')) ||
-        (categoryFilter === 'UI/UX & Digital Design' &&
-          (item.selectedCategory.toLowerCase().includes('ui/ux') ||
-            item.selectedCategory.toLowerCase().includes('ui')));
+        (categoryFilter === 'UI/UX & Digital Product Design' &&
+          (item.selectedCategory.toLowerCase().includes('ui') ||
+            item.selectedCategory.toLowerCase().includes('ux')));
       const matchesCustomerType =
         customerTypeFilter === 'All' || item.customer.customerType === customerTypeFilter;
 
@@ -628,7 +667,7 @@ export const AdminDashboard: React.FC = () => {
     dateToFilter,
   ]);
 
-  // Unified Real-Data BI Snapshot bound dynamically to Date Filters
+  // Unified Real-Data BI Snapshot bound dynamically to Analytics Filters
   const biSnapshot = useMemo(
     () =>
       computeBusinessIntelligenceSnapshot(
@@ -637,9 +676,24 @@ export const AdminDashboard: React.FC = () => {
         enquiries,
         datePreset,
         customRange,
-        includeTestTraffic
+        includeTestTraffic,
+        {
+          source: analyticsSourceFilter,
+          device: analyticsDeviceFilter,
+          service: analyticsServiceFilter,
+        }
       ),
-    [biSessions, biEvents, enquiries, datePreset, customRange, includeTestTraffic]
+    [
+      biSessions,
+      biEvents,
+      enquiries,
+      datePreset,
+      customRange,
+      includeTestTraffic,
+      analyticsSourceFilter,
+      analyticsDeviceFilter,
+      analyticsServiceFilter,
+    ]
   );
 
   // Enquiry CRM Summary Counters (Module 7)
@@ -700,21 +754,30 @@ export const AdminDashboard: React.FC = () => {
   // Update Status in Table directly
   const handleStatusChange = async (enquiryId: string, newStatus: EnquiryStatus) => {
     const oldEnquiry = enquiries.find((e) => e.id === enquiryId);
-    const res = await updateEnquiryLeadDetails(enquiryId, {
-      status: newStatus,
-      oldStatus: oldEnquiry?.status,
-      actorEmail: signedInAdminEmail,
-    });
-    if (res.ok) {
-      setEnquiries((prev) =>
-        prev.map((e) => (e.id === enquiryId ? { ...e, status: newStatus } : e))
-      );
-      if (selectedEnquiry && selectedEnquiry.id === enquiryId) {
-        setSelectedEnquiry({ ...selectedEnquiry, status: newStatus });
-        fetchLeadActivity(enquiryId).then(setModalLeadHistory);
+    setUpdatingStatusId(enquiryId);
+    try {
+      const res = await updateEnquiryLeadDetails(enquiryId, {
+        status: newStatus,
+        oldStatus: oldEnquiry?.status,
+        actorEmail: signedInAdminEmail,
+      });
+      if (res.ok) {
+        setDataError(null);
+        setEnquiries((prev) =>
+          prev.map((e) => (e.id === enquiryId ? { ...e, status: newStatus } : e))
+        );
+        if (selectedEnquiry && selectedEnquiry.id === enquiryId) {
+          setSelectedEnquiry({ ...selectedEnquiry, status: newStatus });
+          fetchLeadActivity(enquiryId).then(setModalLeadHistory);
+        }
+        showToast(`Status for ${enquiryId} updated to "${newStatus}".`, 'success');
+      } else {
+        const msg = res.error || 'Failed to update enquiry status.';
+        setDataError(msg);
+        showToast(msg, 'error');
       }
-    } else {
-      setDataError(res.error || 'Failed to update enquiry status.');
+    } finally {
+      setUpdatingStatusId(null);
     }
   };
 
@@ -726,33 +789,40 @@ export const AdminDashboard: React.FC = () => {
         ? Number(modalConfirmedAmount)
         : null;
 
-    const res = await updateEnquiryLeadDetails(selectedEnquiry.id, {
-      status: modalStatus,
-      adminNotes: modalAdminNotes,
-      confirmedAmount: parsedAmount,
-      followUpDate: modalFollowUpDate.trim() || null,
-      oldStatus: selectedEnquiry.status,
-      actorEmail: signedInAdminEmail,
-    });
-    if (res.ok) {
-      const updatedFields = {
+    setSavingModalUpdates(true);
+    try {
+      const res = await updateEnquiryLeadDetails(selectedEnquiry.id, {
         status: modalStatus,
         adminNotes: modalAdminNotes,
-        confirmedAmount: parsedAmount ?? undefined,
-        followUpDate: modalFollowUpDate.trim() || undefined,
-      };
-      setEnquiries((prev) =>
-        prev.map((e) => (e.id === selectedEnquiry.id ? { ...e, ...updatedFields } : e))
-      );
-      setSelectedEnquiry({
-        ...selectedEnquiry,
-        ...updatedFields,
+        confirmedAmount: parsedAmount,
+        followUpDate: modalFollowUpDate.trim() || null,
+        oldStatus: selectedEnquiry.status,
+        actorEmail: signedInAdminEmail,
       });
-      fetchLeadActivity(selectedEnquiry.id).then(setModalLeadHistory);
-      setModalSaveSuccess(true);
-      setTimeout(() => setModalSaveSuccess(false), 2500);
-    } else {
-      alert(res.error || 'Failed to save changes.');
+      if (res.ok) {
+        setDataError(null);
+        const updatedFields = {
+          status: modalStatus,
+          adminNotes: modalAdminNotes,
+          confirmedAmount: parsedAmount ?? undefined,
+          followUpDate: modalFollowUpDate.trim() || undefined,
+        };
+        setEnquiries((prev) =>
+          prev.map((e) => (e.id === selectedEnquiry.id ? { ...e, ...updatedFields } : e))
+        );
+        setSelectedEnquiry({
+          ...selectedEnquiry,
+          ...updatedFields,
+        });
+        fetchLeadActivity(selectedEnquiry.id).then(setModalLeadHistory);
+        setModalSaveSuccess(true);
+        showToast(`Saved lead status & details for ${selectedEnquiry.id}.`, 'success');
+        setTimeout(() => setModalSaveSuccess(false), 2500);
+      } else {
+        showToast(res.error || 'Failed to save changes.', 'error');
+      }
+    } finally {
+      setSavingModalUpdates(false);
     }
   };
 
@@ -1192,9 +1262,9 @@ export const AdminDashboard: React.FC = () => {
     }
     const catMap: Record<ServiceCategoryId, string> = {
       academic: 'Academic Documentation Formatting',
-      webdev: 'Website Development',
+      webdev: 'Full-Stack Development',
       graphic: 'Graphic Design',
-      uiux: 'UI/UX & Digital Design',
+      uiux: 'UI/UX & Digital Product Design',
     };
     const featuresArr = newServiceFeatures
       .split(',')
@@ -1690,7 +1760,36 @@ export const AdminDashboard: React.FC = () => {
       </section>
 
       {/* Main Container */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-5">
+        {configToast && (
+          <div
+            role="status"
+            className={`p-4 rounded-2xl flex items-center justify-between shadow-sm animate-in fade-in slide-in-from-top-2 ${
+              configToast.type === 'success'
+                ? 'bg-emerald-50 border border-emerald-300 text-emerald-900'
+                : configToast.type === 'error'
+                ? 'bg-rose-50 border border-rose-300 text-rose-900'
+                : 'bg-blue-50 border border-blue-300 text-blue-900'
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              {configToast.type === 'error' ? (
+                <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+              )}
+              <span className="text-xs sm:text-sm font-semibold">{configToast.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConfigToast(null)}
+              className="text-gray-400 hover:text-gray-700 p-1"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {dataError && (
           <div className="bg-rose-50 border border-rose-200 text-rose-900 px-5 py-4 rounded-2xl text-xs shadow-sm flex items-start gap-3">
             <AlertCircle className="w-5 h-5 shrink-0 text-rose-600 mt-0.5" />
@@ -1701,36 +1800,62 @@ export const AdminDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* 12 Primary BI Navigation Modules + 3 Operations Utilities */}
+        {v3SchemaPending && (
+          <div className="bg-amber-50/90 border border-amber-200 text-amber-950 px-5 py-3.5 rounded-2xl text-xs shadow-xs flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <Sparkles className="w-4 h-4 shrink-0 text-[#F2A65A] mt-0.5" />
+              <div>
+                <strong className="font-bold">Visitor Compatibility Mode Active:</strong>{' '}
+                <span>
+                  Reading live &amp; historical visitors from <code className="px-1 py-0.5 bg-amber-100 rounded">page_views</code>.
+                  Run <code className="px-1 py-0.5 bg-amber-100 rounded">supabase_migration_v3_analytics.sql</code> in Supabase SQL Editor for click events, scroll depth, campaigns &amp; full CRM audit logs.
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setV3SchemaPending(false)}
+              className="text-amber-700 hover:text-amber-950 p-1 shrink-0"
+              aria-label="Dismiss notice"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Primary Dashboard Navigation */}
         <div className="bg-white rounded-3xl p-3 sm:p-4 border border-gray-200/80 shadow-xs space-y-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { id: 'overview', label: '1. Overview' },
-                { id: 'live', label: '2. Live Visitors' },
-                { id: 'traffic', label: '3. Traffic Analytics' },
-                { id: 'clicks', label: '4. Click Analytics' },
-                { id: 'services', label: '5. Service Analytics' },
-                { id: 'behaviour', label: '6. Visitors & Behaviour' },
-                { id: 'enquiries', label: `7. Enquiries & Leads (${enquiries.length})` },
-                { id: 'campaigns', label: '8. Campaign Manager' },
-                { id: 'insights', label: '9. Growth Insights' },
-                { id: 'revenue', label: '10. Revenue & Reports' },
-                { id: 'export', label: '11. Export & Reports' },
-                { id: 'settings', label: '12. Analytics Settings' },
+                { id: 'overview', label: 'Overview' },
+                { id: 'live', label: `Live Visitors (~${biSnapshot.live.activeLast5MinCount})`, isLive: true },
+                { id: 'traffic', label: 'Traffic Sources' },
+                { id: 'clicks', label: 'Click Events' },
+                { id: 'services', label: 'Service Analytics' },
+                { id: 'behaviour', label: 'Visitors & Behaviour' },
+                { id: 'enquiries', label: `Enquiries (${enquiries.length})` },
+                { id: 'campaigns', label: 'Campaigns' },
+                { id: 'insights', label: 'Growth Insights' },
+                { id: 'revenue', label: 'Revenue' },
+                { id: 'export', label: 'Export' },
+                { id: 'settings', label: 'Settings' },
               ] as const
             ).map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
                   activeTab === item.id
                     ? 'bg-[#17283C] text-white shadow-sm'
                     : 'bg-[#F7F5F0]/80 text-[#5C6E82] hover:bg-gray-200 hover:text-[#17283C]'
                 }`}
               >
-                {item.label}
+                {'isLive' in item && item.isLive && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                )}
+                <span>{item.label}</span>
               </button>
             ))}
           </div>
@@ -1778,7 +1903,7 @@ export const AdminDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Shared Date Filter Toolbar for all Analytics Views */}
+        {/* Short Analytics Filter Bar for all Analytics Views */}
         {['overview', 'live', 'traffic', 'clicks', 'services', 'behaviour', 'campaigns', 'insights', 'revenue', 'export'].includes(activeTab) && (
           <DateRangeToolbar
             preset={datePreset}
@@ -1787,6 +1912,14 @@ export const AdminDashboard: React.FC = () => {
             onCustomRangeChange={setCustomRange}
             includeTestTraffic={includeTestTraffic}
             onToggleTestTraffic={setIncludeTestTraffic}
+            sourceFilter={analyticsSourceFilter}
+            onSourceFilterChange={setAnalyticsSourceFilter}
+            deviceFilter={analyticsDeviceFilter}
+            onDeviceFilterChange={setAnalyticsDeviceFilter}
+            serviceFilter={analyticsServiceFilter}
+            onServiceFilterChange={setAnalyticsServiceFilter}
+            onResetFilters={handleResetAnalyticsFilters}
+            filteredSummary={`${biSnapshot.kpis.totalUniqueVisitors} visitors • ${biSnapshot.kpis.totalSessions} sessions • ${biSnapshot.kpis.totalEnquiries} enquiries`}
           />
         )}
 
@@ -1930,9 +2063,9 @@ export const AdminDashboard: React.FC = () => {
                   >
                     <option value="All">All Categories</option>
                     <option value="Academic Documentation Formatting">Academic Documentation Formatting</option>
-                    <option value="Website Development">Website Development</option>
+                    <option value="Full-Stack Development">Full-Stack Development</option>
                     <option value="Graphic Design">Graphic Design</option>
-                    <option value="UI/UX & Digital Design">UI/UX &amp; Digital Design</option>
+                    <option value="UI/UX & Digital Product Design">UI/UX &amp; Digital Product Design</option>
                   </select>
 
                   <select
@@ -2102,21 +2235,28 @@ export const AdminDashboard: React.FC = () => {
 
                           {/* Interactive 9-Stage Lead Pipeline Dropdown */}
                           <td className="py-3.5 px-5 whitespace-nowrap">
-                            <select
-                              value={normalizePipelineStage(enq.status)}
-                              onChange={(e) =>
-                                handleStatusChange(enq.id, e.target.value as EnquiryStatus)
-                              }
-                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold ${getStatusBadgeClass(
-                                enq.status
-                              )} focus:outline-none cursor-pointer`}
-                            >
-                              {PIPELINE_STAGES.map((stage) => (
-                                <option key={stage} value={stage}>
-                                  {stage}
-                                </option>
-                              ))}
-                            </select>
+                            <div className="inline-flex items-center gap-1.5">
+                              <select
+                                aria-label={`Status for ${enq.id}`}
+                                disabled={updatingStatusId === enq.id}
+                                value={normalizePipelineStage(enq.status)}
+                                onChange={(e) =>
+                                  handleStatusChange(enq.id, e.target.value as EnquiryStatus)
+                                }
+                                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold ${getStatusBadgeClass(
+                                  enq.status
+                                )} focus:outline-none cursor-pointer disabled:opacity-60`}
+                              >
+                                {PIPELINE_STAGES.map((stage) => (
+                                  <option key={stage} value={stage}>
+                                    {stage}
+                                  </option>
+                                ))}
+                              </select>
+                              {updatingStatusId === enq.id && (
+                                <span className="text-[10px] font-semibold text-[#20B6A3]">Saving...</span>
+                              )}
+                            </div>
                           </td>
 
                           {/* Action Buttons */}
@@ -2662,34 +2802,6 @@ export const AdminDashboard: React.FC = () => {
         {/* ======================================================== */}
         {activeTab === 'config' && (
           <div className="space-y-8">
-            {/* Top Alert / Toast */}
-            {configToast && (
-              <div
-                className={`p-4 rounded-2xl flex items-center justify-between shadow-sm animate-in fade-in slide-in-from-top-2 ${
-                  configToast.type === 'success'
-                    ? 'bg-emerald-50 border border-emerald-300 text-emerald-900'
-                    : configToast.type === 'error'
-                    ? 'bg-rose-50 border border-rose-300 text-rose-900'
-                    : 'bg-blue-50 border border-blue-300 text-blue-900'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  {configToast.type === 'error' ? (
-                    <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
-                  ) : (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-                  )}
-                  <span className="text-xs sm:text-sm font-semibold">{configToast.message}</span>
-                </div>
-                <button
-                  onClick={() => setConfigToast(null)}
-                  className="text-gray-400 hover:text-gray-700 p-1"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
             {/* Header Banner & Reset Button */}
             <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
@@ -3093,9 +3205,9 @@ export const AdminDashboard: React.FC = () => {
                         className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#20B6A3] bg-white font-medium text-[#17283C]"
                       >
                         <option value="academic">Academic Documentation Formatting</option>
-                        <option value="webdev">Website Development</option>
+                        <option value="webdev">Full-Stack Development</option>
                         <option value="graphic">Graphic Design</option>
-                        <option value="uiux">UI/UX &amp; Digital Design</option>
+                        <option value="uiux">UI/UX &amp; Digital Product Design</option>
                       </select>
                     </div>
                   </div>
@@ -3195,9 +3307,9 @@ export const AdminDashboard: React.FC = () => {
                     {[
                       { id: 'all', label: 'All Services' },
                       { id: 'academic', label: 'Academic' },
-                      { id: 'webdev', label: 'Website Dev' },
+                      { id: 'webdev', label: 'Full-Stack Dev' },
                       { id: 'graphic', label: 'Graphic Design' },
-                      { id: 'uiux', label: 'UI/UX' },
+                      { id: 'uiux', label: 'UI/UX Product' },
                     ].map((tab) => (
                       <button
                         key={tab.id}
@@ -3459,11 +3571,12 @@ export const AdminDashboard: React.FC = () => {
               <div className="flex justify-end pt-1">
                 <button
                   type="button"
+                  disabled={savingModalUpdates}
                   onClick={handleSaveModalUpdates}
-                  className="inline-flex items-center gap-1.5 bg-[#17283C] hover:bg-[#20B6A3] text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer"
+                  className="inline-flex items-center gap-1.5 bg-[#17283C] hover:bg-[#20B6A3] text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-sm cursor-pointer disabled:opacity-60"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  <span>Save Lead Updates</span>
+                  <span>{savingModalUpdates ? 'Saving...' : 'Save Lead Updates'}</span>
                 </button>
               </div>
             </div>

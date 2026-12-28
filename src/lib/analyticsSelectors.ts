@@ -180,6 +180,24 @@ export const resolveDateWindow = (
   }
 };
 
+export const matchesCanonicalCategory = (
+  rawCategory: string | undefined,
+  canonicalId: 'academic' | 'webdev' | 'graphic' | 'uiux'
+): boolean => {
+  const lower = (rawCategory || '').toLowerCase();
+  if (!lower) return false;
+  switch (canonicalId) {
+    case 'academic':
+      return lower.includes('academic');
+    case 'webdev':
+      return lower.includes('full-stack') || lower.includes('web');
+    case 'graphic':
+      return lower.includes('graphic');
+    case 'uiux':
+      return lower.includes('ui') || lower.includes('ux');
+  }
+};
+
 export const isConfirmedCustomerStage = (stage: PipelineStage): boolean =>
   stage === 'Confirmed' || stage === 'Work in progress' || stage === 'Completed';
 
@@ -199,13 +217,43 @@ const countBreakdown = (items: string[]) => {
     .sort((a, b) => b.count - a.count);
 };
 
+export interface AnalyticsFilterOptions {
+  source?: string;
+  device?: string;
+  service?: string;
+}
+
+const normalizeSourceBucket = (raw?: string | null): string => {
+  const lower = (raw || 'Direct').toLowerCase();
+  if (lower.includes('whatsapp')) return 'WhatsApp';
+  if (lower.includes('instagram')) return 'Instagram';
+  if (lower.includes('facebook')) return 'Facebook';
+  if (lower.includes('google')) return 'Google';
+  if (lower.includes('email') || lower.includes('mail')) return 'Email';
+  if (lower.includes('direct') || lower === 'website') return 'Direct';
+  return 'External Referral';
+};
+
+const serviceNameToCanonicalId = (
+  serviceName?: string
+): 'academic' | 'webdev' | 'graphic' | 'uiux' | null => {
+  const lower = (serviceName || '').toLowerCase();
+  if (!lower || lower === 'all') return null;
+  if (lower.includes('academic')) return 'academic';
+  if (lower.includes('full-stack') || lower.includes('web')) return 'webdev';
+  if (lower.includes('graphic')) return 'graphic';
+  if (lower.includes('ui') || lower.includes('ux')) return 'uiux';
+  return null;
+};
+
 export const computeBusinessIntelligenceSnapshot = (
   allSessions: AnalyticsSessionRecord[],
   allEvents: AnalyticsEventRecord[],
   allEnquiries: ProjectEnquiry[],
   preset: DateRangePreset,
   customRange?: CustomDateRange,
-  includeTestTraffic = false
+  includeTestTraffic = false,
+  filters?: AnalyticsFilterOptions
 ): AnalyticsOverviewSnapshot => {
   const now = new Date();
   const { start, end } = resolveDateWindow(preset, customRange);
@@ -215,9 +263,51 @@ export const computeBusinessIntelligenceSnapshot = (
   const filterTest = <T extends { isTest?: boolean }>(arr: T[]) =>
     includeTestTraffic ? arr : arr.filter((x) => !x.isTest);
 
-  const cleanSessions = filterTest(allSessions);
-  const cleanEvents = filterTest(allEvents);
-  const cleanEnquiries = filterTest(allEnquiries);
+  const srcFilter = filters?.source && filters.source !== 'All' ? filters.source : null;
+  const devFilter = filters?.device && filters.device !== 'All' ? filters.device : null;
+  const svcCanonical = serviceNameToCanonicalId(filters?.service);
+
+  let cleanSessions = filterTest(allSessions);
+  let cleanEvents = filterTest(allEvents);
+  let cleanEnquiries = filterTest(allEnquiries);
+
+  if (srcFilter) {
+    cleanSessions = cleanSessions.filter(
+      (s) => normalizeSourceBucket(s.lastTouchSource) === srcFilter
+    );
+    cleanEvents = cleanEvents.filter(
+      (e) => normalizeSourceBucket(e.trafficSource) === srcFilter
+    );
+    cleanEnquiries = cleanEnquiries.filter(
+      (q) =>
+        normalizeSourceBucket(q.lastTouchSource || q.firstTouchSource || q.referralSource) ===
+        srcFilter
+    );
+  }
+
+  if (devFilter) {
+    cleanSessions = cleanSessions.filter((s) => s.deviceType === devFilter);
+    cleanEvents = cleanEvents.filter((e) => e.deviceCategory === devFilter);
+  }
+
+  if (svcCanonical) {
+    const matchingSessIds = new Set(
+      cleanEvents
+        .filter((e) => matchesCanonicalCategory(e.serviceCategory, svcCanonical))
+        .map((e) => e.sessionId)
+    );
+    cleanEvents = cleanEvents.filter(
+      (e) =>
+        e.eventName === 'page_view' ||
+        matchesCanonicalCategory(e.serviceCategory, svcCanonical)
+    );
+    cleanEnquiries = cleanEnquiries.filter((q) =>
+      matchesCanonicalCategory(q.selectedCategory, svcCanonical)
+    );
+    if (matchingSessIds.size > 0) {
+      cleanSessions = cleanSessions.filter((s) => matchingSessIds.has(s.sessionId));
+    }
+  }
 
   const inWindow = (iso: string) => {
     const t = new Date(iso).getTime();
@@ -438,8 +528,8 @@ export const computeBusinessIntelligenceSnapshot = (
 
   // Service-wise analytics across the 4 official pillars
   const serviceStats: ServiceMetricRow[] = SERVICE_CATEGORIES.map((cat) => {
-    const catEvents = events.filter(
-      (e) => (e.serviceCategory || '').toLowerCase() === cat.name.toLowerCase()
+    const catEvents = events.filter((e) =>
+      matchesCanonicalCategory(e.serviceCategory, cat.id)
     );
     const catVisitors = new Set(catEvents.map((e) => e.visitorId)).size;
     const views = catEvents.filter((e) => e.eventName === 'service_click' || e.eventName === 'service_section_view').length;
@@ -447,7 +537,7 @@ export const computeBusinessIntelligenceSnapshot = (
     const waClicks = catEvents.filter((e) => e.eventName === 'whatsapp_click' || e.eventName === 'whatsapp_enquiry_click').length;
     const catFormStarts = catEvents.filter((e) => e.eventName === 'form_start').length;
     const catEnquiries = enquiries.filter((q) =>
-      q.selectedCategory.toLowerCase().includes(cat.name.toLowerCase().split(' ')[0])
+      matchesCanonicalCategory(q.selectedCategory, cat.id)
     );
     const confirmed = catEnquiries.filter((q) =>
       isConfirmedCustomerStage(normalizePipelineStage(q.status))

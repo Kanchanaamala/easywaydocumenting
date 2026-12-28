@@ -95,6 +95,47 @@ export const normalizePipelineStage = (rawStatus?: string): PipelineStage => {
   }
 };
 
+export const toLegacyDbStatus = (status: EnquiryStatus): string => {
+  const stage = normalizePipelineStage(status);
+  switch (stage) {
+    case 'New enquiry':
+      return 'New';
+    case 'Contacted':
+      return 'Contacted';
+    case 'Follow-up required':
+      return 'Under Review';
+    case 'Quotation sent':
+    case 'Negotiation':
+      return 'Quotation Sent';
+    case 'Confirmed':
+    case 'Work in progress':
+      return 'In Progress';
+    case 'Completed':
+      return 'Completed';
+    case 'Lost / Not interested':
+      return 'Cancelled';
+  }
+};
+
+const LEGACY_STAGE_TAG_RE = /\n?\[Stage:\s*([^\]]+)\]\s*$/i;
+
+export const extractLegacyStageAndCleanNotes = (
+  rawStatus?: string,
+  rawNotes?: string | null
+): { status: PipelineStage; adminNotes?: string } => {
+  const text = rawNotes || '';
+  const match = text.match(LEGACY_STAGE_TAG_RE);
+  const taggedStage = match?.[1]?.trim();
+  const cleanedNotes = text.replace(LEGACY_STAGE_TAG_RE, '').trim();
+  return {
+    status: taggedStage ? normalizePipelineStage(taggedStage) : normalizePipelineStage(rawStatus),
+    adminNotes: cleanedNotes || undefined,
+  };
+};
+
+export const stripLegacyStageTag = (notes?: string | null): string =>
+  (notes || '').replace(LEGACY_STAGE_TAG_RE, '').trim();
+
 export interface LeadActivityRecord {
   id: string;
   enquiryId: string;
@@ -171,55 +212,58 @@ export interface ContactMessageRecord extends ContactMessageInput {
 
 const ENQUIRY_FILES_BUCKET = 'enquiry-files';
 
-export const mapRowToEnquiry = (row: any): ProjectEnquiry => ({
-  id: row.id,
-  customerId: row.customer_id || `CUST-${row.id}`,
-  customer: {
-    id: row.customer_id || `CUST-${row.id}`,
-    name: row.customer_name || '',
-    email: row.customer_email || '',
-    countryCode: row.country_code || undefined,
-    phone: row.customer_phone || '',
-    organization: row.organization || undefined,
-    department: row.department || undefined,
-    city: row.city || undefined,
-    state: row.state || undefined,
-    country: row.country || undefined,
-    customerType: (row.customer_type as Customer['customerType']) || 'Individual',
-    createdAt: row.created_at || new Date().toISOString(),
-  },
-  selectedCategory: row.selected_category || '',
-  selectedServices: Array.isArray(row.selected_services) ? row.selected_services : [],
-  projectTitle: row.project_title || '',
-  requirements: row.requirements || '',
-  numberOfPages: row.number_of_pages || undefined,
-  formattingStyle: row.formatting_style || '',
-  expectedDelivery: row.expected_delivery || '',
-  preferredOutputFormat: row.preferred_format || '',
-  additionalInstructions: row.additional_instructions || undefined,
-  referenceLinks: row.reference_links || undefined,
-  budget: row.budget || undefined,
-  referralSource: row.referral_source || undefined,
-  files: Array.isArray(row.files) ? row.files : [],
-  submissionDate: row.created_at || new Date().toISOString(),
-  status: normalizePipelineStage(row.status),
-  adminNotes: row.admin_notes || undefined,
-  visitorId: row.visitor_id || undefined,
-  sessionId: row.session_id || undefined,
-  utmSource: row.utm_source || undefined,
-  utmMedium: row.utm_medium || undefined,
-  utmCampaign: row.utm_campaign || undefined,
-  utmContent: row.utm_content || undefined,
-  utmTerm: row.utm_term || undefined,
-  firstTouchSource: row.first_touch_source || undefined,
-  lastTouchSource: row.last_touch_source || undefined,
-  confirmedAmount:
-    row.confirmed_amount !== null && row.confirmed_amount !== undefined
-      ? Number(row.confirmed_amount)
-      : undefined,
-  followUpDate: row.follow_up_date || undefined,
-  isTest: Boolean(row.is_test),
-});
+export const mapRowToEnquiry = (row: any): ProjectEnquiry => {
+  const { status, adminNotes } = extractLegacyStageAndCleanNotes(row.status, row.admin_notes);
+  return {
+    id: row.id,
+    customerId: row.customer_id || `CUST-${row.id}`,
+    customer: {
+      id: row.customer_id || `CUST-${row.id}`,
+      name: row.customer_name || '',
+      email: row.customer_email || '',
+      countryCode: row.country_code || undefined,
+      phone: row.customer_phone || '',
+      organization: row.organization || undefined,
+      department: row.department || undefined,
+      city: row.city || undefined,
+      state: row.state || undefined,
+      country: row.country || undefined,
+      customerType: (row.customer_type as Customer['customerType']) || 'Individual',
+      createdAt: row.created_at || new Date().toISOString(),
+    },
+    selectedCategory: row.selected_category || '',
+    selectedServices: Array.isArray(row.selected_services) ? row.selected_services : [],
+    projectTitle: row.project_title || '',
+    requirements: row.requirements || '',
+    numberOfPages: row.number_of_pages || undefined,
+    formattingStyle: row.formatting_style || '',
+    expectedDelivery: row.expected_delivery || '',
+    preferredOutputFormat: row.preferred_format || '',
+    additionalInstructions: row.additional_instructions || undefined,
+    referenceLinks: row.reference_links || undefined,
+    budget: row.budget || undefined,
+    referralSource: row.referral_source || undefined,
+    files: Array.isArray(row.files) ? row.files : [],
+    submissionDate: row.created_at || new Date().toISOString(),
+    status,
+    adminNotes,
+    visitorId: row.visitor_id || undefined,
+    sessionId: row.session_id || undefined,
+    utmSource: row.utm_source || undefined,
+    utmMedium: row.utm_medium || undefined,
+    utmCampaign: row.utm_campaign || undefined,
+    utmContent: row.utm_content || undefined,
+    utmTerm: row.utm_term || undefined,
+    firstTouchSource: row.first_touch_source || undefined,
+    lastTouchSource: row.last_touch_source || undefined,
+    confirmedAmount:
+      row.confirmed_amount !== null && row.confirmed_amount !== undefined
+        ? Number(row.confirmed_amount)
+        : undefined,
+    followUpDate: row.follow_up_date || undefined,
+    isTest: Boolean(row.is_test),
+  };
+};
 
 const mapRowToFeedback = (row: any): CustomerFeedback => ({
   id: row.id,
@@ -486,6 +530,17 @@ export interface LeadUpdateInput {
   activityNote?: string;
 }
 
+const isMissingColumnError = (err: any) =>
+  Boolean(err && (err.code === '42703' || err.message?.toLowerCase().includes('column')));
+
+const isStatusCheckConstraintError = (err: any) =>
+  Boolean(
+    err &&
+      (err.code === '23514' ||
+        err.message?.toLowerCase().includes('chk_enquiry_status_valid') ||
+        err.message?.toLowerCase().includes('check constraint'))
+  );
+
 export const updateEnquiryLeadDetails = async (
   id: string,
   updates: LeadUpdateInput
@@ -496,30 +551,62 @@ export const updateEnquiryLeadDetails = async (
 
   const updatePayload: Record<string, any> = {};
   if (updates.status !== undefined) updatePayload.status = updates.status;
-  if (updates.adminNotes !== undefined) updatePayload.admin_notes = updates.adminNotes;
+  if (updates.adminNotes !== undefined) {
+    updatePayload.admin_notes = stripLegacyStageTag(updates.adminNotes);
+  }
   if (updates.confirmedAmount !== undefined) updatePayload.confirmed_amount = updates.confirmedAmount;
   if (updates.followUpDate !== undefined) updatePayload.follow_up_date = updates.followUpDate || null;
 
-  let { error } = await supabase
-    .from('project_enquiries')
-    .update(updatePayload)
-    .eq('id', id);
+  const runUpdate = async (payload: Record<string, any>) =>
+    supabase.from('project_enquiries').update(payload).eq('id', id).select('id');
 
-  // Graceful fallback if v3 columns (`confirmed_amount`, `follow_up_date`) are not yet migrated
-  if (
-    error &&
-    (error.code === '42703' || error.message?.toLowerCase().includes('column'))
-  ) {
+  let { data: updatedRows, error } = await runUpdate(updatePayload);
+
+  // Fallback 1: Legacy DB missing v3 columns (`confirmed_amount`, `follow_up_date`)
+  if (error && isMissingColumnError(error)) {
     const corePayload: Record<string, any> = {};
     if (updates.status !== undefined) corePayload.status = updates.status;
-    if (updates.adminNotes !== undefined) corePayload.admin_notes = updates.adminNotes;
-    const retry = await supabase.from('project_enquiries').update(corePayload).eq('id', id);
+    if (updates.adminNotes !== undefined) corePayload.admin_notes = stripLegacyStageTag(updates.adminNotes);
+    const retry = await runUpdate(corePayload);
+    updatedRows = retry.data;
     error = retry.error;
+  }
+
+  // Fallback 2: Legacy DB `chk_enquiry_status_valid` constraint rejects v3 9-stage names
+  if (error && isStatusCheckConstraintError(error) && updates.status !== undefined) {
+    let baseNotes = updates.adminNotes;
+    if (baseNotes === undefined) {
+      const existing = await supabase
+        .from('project_enquiries')
+        .select('admin_notes')
+        .eq('id', id)
+        .maybeSingle();
+      baseNotes = existing.data?.admin_notes || '';
+    }
+    const cleanBase = stripLegacyStageTag(baseNotes);
+    const stageTag = `[Stage: ${normalizePipelineStage(updates.status)}]`;
+    const taggedNotes = cleanBase ? `${cleanBase}\n${stageTag}` : stageTag;
+
+    const legacyPayload: Record<string, any> = {
+      status: toLegacyDbStatus(updates.status),
+      admin_notes: taggedNotes,
+    };
+    const legacyRetry = await runUpdate(legacyPayload);
+    updatedRows = legacyRetry.data;
+    error = legacyRetry.error;
   }
 
   if (error) {
     console.error('Failed to update enquiry lead details:', error);
     return { ok: false, error: error.message };
+  }
+
+  if (!updatedRows || updatedRows.length === 0) {
+    return {
+      ok: false,
+      error:
+        'Database did not update this enquiry (row missing or Supabase UPDATE RLS policy blocked it). Please sign out and log back in as Admin.',
+    };
   }
 
   // Record audit trail entry in lead_activity (best-effort if v3 migration ran)
