@@ -440,14 +440,16 @@ const verifyAdminAuthToken = async (request, env) => {
   }
 
   const { supabaseUrl, authVerifyKey } = getSupabaseConfig(env);
+  const { apiKey: emailKey } = getEmailConfig(env);
   if (!supabaseUrl || !authVerifyKey) {
     const missingParts = [];
     if (!supabaseUrl) missingParts.push('SUPABASE_URL (or VITE_SUPABASE_URL)');
     if (!authVerifyKey) missingParts.push('SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_ANON_KEY)');
+    if (!emailKey) missingParts.push('EMAIL_API_KEY (Resend or Brevo API key)');
     return {
       ok: false,
       status: 503,
-      error: `Cloudflare Worker runtime environment is missing ${missingParts.join(' and ')}. Add them in Cloudflare Dashboard → Workers & Pages → easywaydocumenting → Settings → Variables and Secrets, then redeploy.`,
+      error: `Cloudflare Worker Runtime Variables & Secrets are missing: ${missingParts.join(', ')}. Add them in Cloudflare Dashboard → Workers & Pages → easywaydocumenting → Settings → Variables and Secrets (not Build variables), then redeploy.`,
     };
   }
 
