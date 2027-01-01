@@ -63,10 +63,31 @@ const getEmailConfig = (env) => {
   const provider =
     (env.EMAIL_PROVIDER || '').trim().toLowerCase() ||
     (apiKey.startsWith('xkeysib-') ? 'brevo' : 'resend');
-  const fromHeader = (
+  let fromHeader = (
     env.EMAIL_FROM || 'Easy Way Documenting <onboarding@resend.dev>'
   ).trim();
+  if (/^<[^>]+>$/.test(fromHeader)) {
+    fromHeader = `Easy Way Documenting ${fromHeader}`;
+  }
   return { apiKey, provider, fromHeader, hasCustomFrom: Boolean((env.EMAIL_FROM || '').trim()) };
+};
+
+const parseBrevoSender = (fromHeader, fallbackEmail) => {
+  const cleaned = String(fromHeader || '').trim();
+  const angleMatch = cleaned.match(/^(.*?)<([^>]+)>$/);
+  if (angleMatch) {
+    return {
+      name: angleMatch[1].trim() || 'Easy Way Documenting',
+      email: angleMatch[2].trim(),
+    };
+  }
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned)) {
+    return { name: 'Easy Way Documenting', email: cleaned };
+  }
+  return {
+    name: 'Easy Way Documenting',
+    email: String(fallbackEmail || 'easywaydocumenting@gmail.com').trim(),
+  };
 };
 
 const escapeHtml = (str) =>
@@ -279,10 +300,7 @@ const sendSingleEmail = async (env, { to, subject, html, text, replyTo }) => {
   }
 
   if (provider === 'brevo') {
-    const senderMatch = fromHeader.match(/^(.*?)<([^>]+)>$/);
-    const sender = senderMatch
-      ? { name: senderMatch[1].trim(), email: senderMatch[2].trim() }
-      : { name: 'Easy Way Documenting', email: env.ADMIN_EMAIL || 'easywaydocumenting@gmail.com' };
+    const sender = parseBrevoSender(fromHeader, env.ADMIN_EMAIL || 'easywaydocumenting@gmail.com');
 
     const brevoRes = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
@@ -455,6 +473,13 @@ const verifyAdminAuthToken = async (request, env) => {
       error: `Cloudflare Worker Runtime Variables & Secrets are missing: ${missingParts.join(', ')}. Add them in Cloudflare Dashboard → Workers & Pages → easywaydocumenting → Settings → Variables and Secrets (not Build variables), then redeploy.`,
     };
   }
+  if (/^https?:\/\//i.test(authVerifyKey)) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'SUPABASE_SERVICE_ROLE_KEY is currently set to a URL (https://...) instead of an API key. Paste your sb_secret_... key from Supabase → Project Settings → API Keys → Secret keys.',
+    };
+  }
 
   try {
     const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
@@ -588,10 +613,7 @@ const sendBulkEmailBatch = async (env, { recipients, subject, messageBody, ctaLa
     const batch = batches[bIdx];
 
     if (provider === 'brevo') {
-      const senderMatch = fromHeader.match(/^(.*?)<([^>]+)>$/);
-      const sender = senderMatch
-        ? { name: senderMatch[1].trim(), email: senderMatch[2].trim() }
-        : { name: 'Easy Way Documenting', email: resolvedReplyTo };
+      const sender = parseBrevoSender(fromHeader, resolvedReplyTo);
 
       const messageVersions = batch.map((r) => {
         const subj = String(subject).replace(/\{\{\s*name\s*\}\}/gi, r.name);
