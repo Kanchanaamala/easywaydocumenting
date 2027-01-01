@@ -44,7 +44,10 @@ const jsonResponse = (body, status = 200) =>
   });
 
 const getSupabaseConfig = (env) => {
-  const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim().replace(/\/$/, '');
+  const supabaseUrl = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '')
+    .trim()
+    .replace(/\/(?:rest|auth)\/v1.*$/i, '')
+    .replace(/\/+$/, '');
   const serviceRoleKey = (env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   const authVerifyKey = (
     env.SUPABASE_SERVICE_ROLE_KEY ||
