@@ -560,7 +560,11 @@ export const sendAdminBulkEmail = async (payload: {
       }
       if (!res.ok && !json.sentCount) {
         totalFailed += slice.length;
-        allErrors.push(json.error || `HTTP ${res.status} while dispatching batch.`);
+        if (Array.isArray(json.batchErrors) && json.batchErrors.length > 0) {
+          allErrors.push(...json.batchErrors);
+        } else {
+          allErrors.push(json.error || `HTTP ${res.status} while dispatching batch.`);
+        }
       } else {
         totalSent += Number(json.sentCount) || 0;
         totalFailed += Number(json.failedCount) || 0;

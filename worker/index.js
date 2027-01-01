@@ -614,8 +614,10 @@ const sendBulkEmailBatch = async (env, { recipients, subject, messageBody, ctaLa
 
     if (provider === 'brevo') {
       const sender = parseBrevoSender(fromHeader, resolvedReplyTo);
+      let brevoPayload;
 
-      const messageVersions = batch.map((r) => {
+      if (batch.length === 1) {
+        const r = batch[0];
         const subj = String(subject).replace(/\{\{\s*name\s*\}\}/gi, r.name);
         const text = String(messageBody).replace(/\{\{\s*name\s*\}\}/gi, r.name);
         const html = renderMarketingEmailHtml({
@@ -625,13 +627,49 @@ const sendBulkEmailBatch = async (env, { recipients, subject, messageBody, ctaLa
           ctaLabel,
           ctaUrl,
         });
-        return {
+        brevoPayload = {
+          sender,
           to: [{ email: r.email, name: r.name }],
+          replyTo: { email: resolvedReplyTo },
           subject: subj,
           htmlContent: html,
           textContent: text,
         };
-      });
+      } else {
+        const defaultSubj = String(subject).replace(/\{\{\s*name\s*\}\}/gi, 'Valued Client');
+        const defaultText = String(messageBody).replace(/\{\{\s*name\s*\}\}/gi, 'Valued Client');
+        const messageVersions = batch.map((r) => {
+          const subj = String(subject).replace(/\{\{\s*name\s*\}\}/gi, r.name);
+          const text = String(messageBody).replace(/\{\{\s*name\s*\}\}/gi, r.name);
+          const html = renderMarketingEmailHtml({
+            recipientName: r.name,
+            subject: subj,
+            messageBody,
+            ctaLabel,
+            ctaUrl,
+          });
+          return {
+            to: [{ email: r.email, name: r.name }],
+            subject: subj,
+            htmlContent: html,
+            textContent: text,
+          };
+        });
+        brevoPayload = {
+          sender,
+          replyTo: { email: resolvedReplyTo },
+          subject: defaultSubj,
+          htmlContent: renderMarketingEmailHtml({
+            recipientName: 'Valued Client',
+            subject: defaultSubj,
+            messageBody,
+            ctaLabel,
+            ctaUrl,
+          }),
+          textContent: defaultText,
+          messageVersions,
+        };
+      }
 
       const brevoRes = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
@@ -639,13 +677,7 @@ const sendBulkEmailBatch = async (env, { recipients, subject, messageBody, ctaLa
           'api-key': apiKey,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          sender,
-          replyTo: { email: resolvedReplyTo },
-          subject: String(subject).replace(/\{\{\s*name\s*\}\}/gi, 'Valued Client'),
-          htmlContent: '<p>Easy Way Documenting</p>',
-          messageVersions,
-        }),
+        body: JSON.stringify(brevoPayload),
       });
 
       if (brevoRes.ok) {
@@ -653,7 +685,7 @@ const sendBulkEmailBatch = async (env, { recipients, subject, messageBody, ctaLa
       } else {
         failedCount += batch.length;
         const errText = await brevoRes.text();
-        batchErrors.push(`Batch ${bIdx + 1}: Brevo (${brevoRes.status}) ${errText.slice(0, 180)}`);
+        batchErrors.push(`Batch ${bIdx + 1}: Brevo (${brevoRes.status}) ${errText.slice(0, 260)}`);
       }
       continue;
     }
@@ -707,6 +739,7 @@ const sendBulkEmailBatch = async (env, { recipients, subject, messageBody, ctaLa
     sentCount,
     failedCount,
     batchErrors,
+    error: sentCount === 0 ? batchErrors[0] : undefined,
   };
 };
 
