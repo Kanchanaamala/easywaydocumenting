@@ -3,6 +3,11 @@
   "name": "easywaydocumenting",
   "main": "worker/index.js",
   "compatibility_date": "2026-01-01",
+  "vars": {
+    "SUPABASE_URL": "https://kkpasewdmqgwdprymhas.supabase.co",
+    "EMAIL_FROM": "Easy Way Documenting <easywaydocumenting@gmail.com>",
+    "ADMIN_EMAIL": "easywaydocumenting@gmail.com"
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
